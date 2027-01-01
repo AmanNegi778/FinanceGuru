@@ -12,7 +12,7 @@ export function TopHeader({ onNavigate }) {
           className="flex shrink-0 items-center text-left cursor-pointer focus:outline-none"
         >
           <span className="text-base font-bold tracking-tight text-white">
-            Rupee<span className="text-emerald-400">Guard</span>
+            Finance<span className="text-emerald-400">Guru</span>
           </span>
         </button>
       </div>
@@ -44,7 +44,7 @@ export function HeroOverview({
           </h1>
 
           <p className="mt-5 max-w-md text-sm leading-relaxed text-zinc-400 sm:text-base">
-            Catch 42% card debt sitting beside low yield FDs, undisclosed loan fees, and tax regime myths. Start with your profile to unlock every check.
+            Tell us what comes in and where it goes. Get a monthly breakdown, check what you could save and compare government savings schemes.
           </p>
 
           <div className="mt-8 flex flex-wrap items-center gap-3">

@@ -1,3 +1,4 @@
+import { latestRates } from './rates.mjs';
 import { createServer } from 'node:http';
 import { readFile, readFileSync, stat } from 'node:fs';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -98,6 +99,10 @@ async function serveStatic(req, res, pathname) {
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://localhost');
+  if (url.pathname === '/api/savings-rates' && req.method === 'GET') {
+    sendJson(res, 200, await latestRates());
+    return;
+  }
   if (url.pathname === '/api/health' && req.method === 'GET') {
     sendJson(res, 200, { configured: Boolean(process.env.OPENAI_API_KEY) });
     return;
@@ -133,7 +138,7 @@ const server = createServer(async (req, res) => {
           store: false,
           max_output_tokens: 500,
           instructions: [
-            'You are RupeeGuard, a friendly conversational helper for an Indian personal finance education app.',
+            'You are FinanceGuru, a friendly conversational helper for an Indian personal finance education app.',
             'Answer naturally and use the recent conversation for context. You may answer general questions.',
             'When discussing the supplied profile, use its figures carefully and explain simple arithmetic. Never claim to change the saved profile; the app handles structured financial edits separately.',
             'Do not present personalized investment, tax, lending, or legal advice as authoritative. Give educational information, state uncertainty, and recommend a qualified professional for consequential decisions.',
@@ -195,6 +200,6 @@ const server = createServer(async (req, res) => {
 const port = Number(process.env.PORT || 8787);
 const host = process.env.HOST || '127.0.0.1';
 server.listen(port, host, () => {
-  console.log(`RupeeGuard server listening on http://${host}:${port}`);
+  console.log(`FinanceGuru server listening on http://${host}:${port}`);
   if (!process.env.OPENAI_API_KEY) console.log('AI chat is off until OPENAI_API_KEY is configured.');
 });

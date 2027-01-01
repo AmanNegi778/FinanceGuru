@@ -1,73 +1,188 @@
-/**
- * Conditional slot-filling chat state machine for RupeeGuard intake.
- * Stages:
- *   1. income_spend   -> income, bills, lifestyle
- *   2. loans_debt     -> skipped immediately on "No loans", or collects missing loan/card slots
- *   3. optimize       -> summary + wired action buttons
- *
- * Strictly deterministic: never silently assumes 0 or guesses missing loan numbers.
- */
-
 import { parseFinancialMessage } from './chatParser.js';
 import { estimateTaxSlab } from './taxEstimator.js';
 import { computeEMI, inferMonthsFromEMI, formatINR, formatShortINR, formatTenureMonths } from './financeMath.js';
 
+import { goals, monthlyReview } from './aiHelper.js';
+
 export const CHAT_STAGES = [
-  { id: 'income_spend', label: 'Income & Spend' },
-  { id: 'loans_debt', label: 'Loans & Debt' },
-  { id: 'optimize', label: 'Optimize & Protect' },
+  { id: 'income_spend', label: 'Monthly budget' },
+  { id: 'loans_debt', label: 'Debt' },
+  { id: 'cash', label: 'Savings' },
+  { id: 'goal', label: 'Goal' },
+  { id: 'optimize', label: 'Review' },
 ];
 
-export const INITIAL_CHAT_STATE = {
-  stage: 'income_spend', // 'income_spend' | 'loans_debt' | 'optimize'
-  debtSkipped: false,
-  awaitingLoanConfirm: false,
-  askedSpendOnce: false,
-  fallbackCount: 0,
-  lastAmbiguousSecondAmount: null, // for 1-click "Treat as savings" vs "Treat as spending"
-  pendingLoan: null, // { type, principal, annualRatePercent, remainingMonths, currentEmi, lender, rateType, sanctionYear }
-  pendingCard: null, // { revolvingBalance, monthlyRatePercent }
-};
-
-function splitExpenseEstimate(total) {
-  const cleanTotal = Math.max(0, Math.round(total));
-  // 75% essentials / 25% lifestyle, rounded nicely so bills + lifestyle === total exactly
-  const bills = Math.round((cleanTotal * 0.75) / 100) * 100;
-  const clampedBills = Math.min(cleanTotal, bills);
-  return {
-    bills: clampedBills,
-    lifestyle: cleanTotal - clampedBills,
-  };
-}
+export const INITIAL_CHAT_STATE = { stage: 'income_spend', pendingLoan: null, pendingCard: null };
+const incomePrompt = 'How much reaches your account each month after tax? If it varies, a typical month is fine.';
+const cashPrompt = 'How much money could you access today for an emergency? Leave out credit limits and locked deposits.';
+const goalPrompt = 'What would you like your money to do first?';
+const followUps = ['Where could I cut back?', 'Compare schemes', 'Change goal', 'Update savings', 'Add loan'];
 
 export function createWelcomeMessages() {
-  return [
-    {
-      id: 'msg-welcome',
-      role: 'bot',
-      text: 'Hi! Tell me your monthly take-home salary plus rough monthly bills and lifestyle spend. Or tap a quick reply below.',
-      chips: [
-        '₹35K salary, ₹15K bills, ₹5K lifestyle',
-        '₹80K salary, ₹30K bills, ₹10K lifestyle',
-        '₹1.5L salary, ₹55K bills, ₹20K lifestyle',
-      ],
-      showSampleButton: true,
-    },
-  ];
+  return [{
+    id: 'msg-welcome', role: 'bot',
+    text: 'Let’s work out where your money goes and what you can set aside. ' + incomePrompt,
+    chips: ['Start profile', 'My income varies'],
+  }];
 }
 
-function getSpendChips(monthlyIncome) {
-  if (!monthlyIncome || monthlyIncome <= 40000) {
-    return ['₹10K bills, ₹3K lifestyle', '₹15K bills, ₹5K lifestyle', '₹20K bills, ₹5K lifestyle'];
+function readGoal(text) {
+  if (/retire|pension|long.term|wealth/i.test(text)) return goals[3];
+  if (/debt|prepay|pay off|repay/i.test(text)) return goals[4];
+  if (/emergency|buffer|safety/i.test(text)) return goals[0];
+  if (/five|5\s*(yr|year)/i.test(text)) return goals[2];
+  if (/within|short.term|one year|next year|months?|1 year/i.test(text)) return goals[1];
+}
+
+export function processChatTurn({ text, profile, chatState, profileCompleted = false }) {
+  text = text.trim();
+  const p = structuredClone(profile);
+  const state = { ...chatState };
+  // Preserve a loan given in an introduction without counting its balance as income.
+  if (state.stage === 'income_spend') {
+    const first = text.match(/\b(?:my name is|i['’]m|i am|this is)\s+([A-Za-z]{2,25})\b/i)?.[1];
+    if (first && !/^(an|from|earning|working|looking|new|here|trying|paid|self|salaried|student|freelancer|making|having|not|currently)$/i.test(first)) p.firstName=first;
+    const age = text.match(/\b(?:age[d]?|i['’]m|i am)\s+(\d{2})\b(?!\s*(k|l|lakh|thousand|crore))/i);
+    if (age && !p.age) p.age=Number(age[1]);
+    const debt = text.match(/(?:₹?\s*[\d,.]+\s*(?:lakh[s]?|lac[s]?|k|l|cr)?\s+)?(?:sbi\s+|hdfc\s+|icici\s+)?(?:(?:home|personal|car|education|housing|student|vehicle)\s+loan|mortgage|credit card debt)\b/i);
+    if (debt && !/\bno\s*$/i.test(text.slice(0,debt.index))) {
+      const tail = text.slice(debt.index);
+      const boundary = tail.search(/(?:,|\band\b)\s*(?:i\s+)?(?:spend|earn|salary|income|expenses|bills|rent)\b/i);
+      state.introDebt = boundary<0 ? tail : tail.slice(0,boundary);
+      text = text.slice(0,debt.index) + (boundary<0 ? '' : tail.slice(boundary));
+    }
   }
-  if (monthlyIncome <= 90000) {
-    return ['₹20K bills, ₹8K lifestyle', '₹30K bills, ₹10K lifestyle', '₹40K bills, ₹12K lifestyle'];
+  if (state.stage === 'loans_debt' && !state.pendingLoan && !state.pendingCard &&
+      /\b(?:no|none|don['’]?t have|do not have|haven['’]?t got)\b.*\b(?:loans?|debts?|cards?|emis?)\b/i.test(text) &&
+      !/\d|\bbut\b/i.test(text)) text = 'No loans';
+  const parsed = parseFinancialMessage(text);
+  const reply = (message, chips = [], stage = state.stage) => ({
+    nextProfile: p, nextChatState: { ...state, stage },
+    profileCompleted: profileCompleted || stage === 'optimize',
+    botMessage: { role: 'bot', id: 'bot-' + Date.now(), text: message, chips, showOptimizeActions: stage === 'optimize' },
+  });
+  const finish = () => reply('Your review is ready. Add a few optional details to check for benefits.', followUps, 'optimize');
+  const askGoal = () => reply(goalPrompt, [...goals, 'Skip'], 'goal');
+  if (state.stage === 'cash') {
+    if (parsed.bareAmount !== null) {
+      p.assets.savingsCash = parsed.bareAmount;
+      p.cashUnknown = false;
+    } else if (/^(none|nothing|no|zero|no savings)$/i.test(text)) {
+      p.assets.savingsCash = 0;
+      p.cashUnknown = false;
+    } else if (parsed.continueIntent || parsed.isUncertain) p.cashUnknown = true;
+    else return reply(cashPrompt, ['None', 'Skip']);
+    return askGoal();
   }
-  return ['₹35K bills, ₹15K lifestyle', '₹50K bills, ₹15K lifestyle', '₹60K bills, ₹20K lifestyle'];
+  if (state.stage === 'goal') {
+    const goal = readGoal(text);
+    if (!goal && !parsed.continueIntent) return reply('When might you need the money? Pick the closest fit.', [...goals, 'Skip']);
+    p.goal = goal || '';
+    return finish();
+  }
+
+  if (state.stage === 'income_spend') {
+    if (/\b(annual|yearly|per year|lpa|ctc|per annum)\b/i.test(text))
+      return reply('A yearly package can include bonuses and deductions. What is your usual monthly take-home amount?');
+    if (/\b(no loans?|debt.free|no debt)\b/i.test(text) && !/\bbut\b/i.test(text)) state.noDebt = true;
+    if (/^(?:i have )?(?:no income|zero income|no salary|0)$/i.test(text) && !p.takeHomeIncome && !state.zeroIncome)
+      state.zeroIncome = true;
+    const amounts = parsed.amounts.map(a => a.value);
+    const unlabelled = [parsed.income, parsed.bills, parsed.lifestyle, parsed.totalExpense, parsed.monthlySavings].every(n => n === null);
+    let { income, bills, lifestyle, totalExpense } = parsed;
+    const bare = unlabelled && !parsed.loanType ? parsed.bareAmount : null;
+    if (state.lastAmbiguousSecondAmount != null && /^treat as/i.test(text)) {
+      if (/savings/i.test(text)) parsed.monthlySavings = state.lastAmbiguousSecondAmount;
+      else totalExpense = state.lastAmbiguousSecondAmount;
+      state.lastAmbiguousSecondAmount = null;
+    } else if (unlabelled && !parsed.loanType && amounts.length === 3) {
+      [income, bills, lifestyle] = amounts;
+    } else if (unlabelled && !parsed.loanType && amounts.length === 2) {
+      if (p.takeHomeIncome) [bills, lifestyle] = amounts;
+      else {
+        income = amounts[0];
+        state.lastAmbiguousSecondAmount = amounts[1];
+      }
+    } else if (bare !== null) {
+      if (!p.takeHomeIncome && !state.zeroIncome) income = bare;
+      else if (!state.hasBills && !p.householdBills) bills = bare;
+      else lifestyle = bare;
+    }
+    if (income !== null && income > 0) {
+      p.takeHomeIncome = income;
+      if (p.taxSlabAuto !== false) p.taxSlab = estimateTaxSlab(income, p.taxRegime).rate;
+    }
+    if (bills !== null) { p.householdBills = bills; state.hasBills = true; }
+    if (lifestyle !== null) { p.diningSubscriptions = lifestyle; state.hasFlex = true; }
+    if (!p.takeHomeIncome && !state.zeroIncome) {
+      const name = text.match(/(?:my name is|i['’]m|i am|this is)\s+([A-Z][a-z]{1,20})\b/i)?.[1];
+      const greeting = name && !/^(a|an|from|earning|working|looking|new|here|trying|paid|self|salaried|student|freelancer)$/i.test(name)
+        ? `Hi ${name}. ` : 'Let’s start with income. ';
+      return reply(parsed.isUncertain ? 'Try averaging your last three monthly deposits. What does that come to after tax?' : greeting + incomePrompt);
+    }
+    if (amounts.length && !/^treat as/i.test(text) && !(unlabelled && amounts.length === 2))
+      state.lastAmbiguousSecondAmount = null;
+    if (state.lastAmbiguousSecondAmount != null)
+      return reply(`Is ${formatINR(state.lastAmbiguousSecondAmount)} your monthly spending or savings?`, ['Treat as spending', 'Treat as savings']);
+    if (bills === null && lifestyle === null && parsed.monthlySavings !== null && parsed.monthlySavings <= p.takeHomeIncome)
+      totalExpense = p.takeHomeIncome - parsed.monthlySavings;
+    if (totalExpense !== null && bills === null && lifestyle === null) {
+      p.householdBills = totalExpense;
+      p.diningSubscriptions = 0;
+      p.combinedSpend = true;
+    }
+    if (!p.combinedSpend && !state.hasBills && !p.householdBills)
+      return reply(`I’ve got ${formatINR(p.takeHomeIncome)} a month. How much goes to essentials like rent, groceries and utilities? Leave out EMIs. You can also say “30k total expenses”.`);
+    if (!p.combinedSpend && !state.hasFlex && !p.diningSubscriptions) {
+      if (/^(no|none|nothing|zero)$/i.test(text) || parsed.continueIntent) state.hasFlex = true;
+      else return reply('What else do you spend on eating out, shopping and subscriptions each month? Count only amounts outside those bills.', ['₹0']);
+    }
+    const summary = `That’s ${formatINR(p.householdBills + p.diningSubscriptions)} in monthly spending. `;
+    if (state.introDebt) {
+      const debtText=state.introDebt;
+      delete state.introDebt;
+      const turn=processChatTurn({text:debtText,profile:p,chatState:{...state,stage:'loans_debt'},profileCompleted});
+      turn.botMessage.text=summary + turn.botMessage.text;
+      return turn;
+    }
+    if (state.noDebt) return reply(summary + cashPrompt, ['None', 'Skip'], 'cash');
+    return reply(summary + 'Any loans or unpaid card balances? If a payment is already in your spending total, remove it there before adding it here.', getLoanPromptChips(), 'loans_debt');
+  }
+
+  if (state.stage === 'optimize') {
+    if (/change goal|edit goal/i.test(text)) return askGoal();
+    if (/update savings|change savings/i.test(text)) return reply(cashPrompt, ['None', 'Skip'], 'cash');
+    const review = monthlyReview(p);
+    if (/schemes?|invest|where.*put|ppf|nsc|deposit/i.test(text) && !parsed.isCorrection)
+      return reply('Compare the terms below with when you’ll need the cash. The rates link opens the official government table.', followUps);
+    if (/cut back|waste|leak|overspend|cut down|reduce spending/i.test(text))
+      return reply(review.spending, followUps);
+    if (/how much.*(earn|income|salary|make)/i.test(text))
+      return reply('Your take-home pay is ' + formatINR(p.takeHomeIncome) + ' per month, or ' + formatINR(12 * p.takeHomeIncome) + ' over twelve similar months.', followUps);
+    if (/^(how|what|should|can|where|why)\b|plan|prepay|report|summary|\?$/i.test(text))
+      return reply(`Your monthly balance before card repayments is ${formatINR(review.left)}. ${review.action}`, followUps);
+    if (!parsed.loanType && !parsed.addAnotherLoan && !parsed.isCorrection && !parsed.taxRegime &&
+        [parsed.income, parsed.bills, parsed.lifestyle].every(n => n === null))
+      return reply('I can compare schemes, check spending or update a figure. Try “salary is 65k” or choose a question below.', [...followUps, 'Update savings']);
+    if (parsed.bills !== null || parsed.lifestyle !== null) p.combinedSpend = false;
+  }
+
+  const result = debtOrEdit({ text, profile: p, chatState: state, profileCompleted });
+  if (result.nextChatState.stage === 'optimize') {
+    if (!profileCompleted && state.stage === 'loans_debt') {
+      result.nextChatState.stage = 'cash';
+      result.botMessage = { ...reply(cashPrompt, ['None', 'Skip']).botMessage };
+    } else {
+      result.botMessage.chips = followUps;
+      result.botMessage.showOptimizeActions = true;
+    }
+  }
+  result.profileCompleted = profileCompleted || result.nextChatState.stage === 'optimize';
+  return result;
 }
 
 function getLoanPromptChips() {
-  return ['No loans', 'Home loan', 'Education loan', 'Car / Personal loan', 'Credit card'];
+  return ['No loans', 'Home loan', 'Education loan', 'Car loan', 'Personal loan', 'Credit card'];
 }
 
 function nextMissingLoanField(loan) {
@@ -144,7 +259,7 @@ function finalizePendingLoan(loan, prevProfile) {
   const savedLoan = {
     id: `loan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     type: loan.type,
-    lender: loan.lender || (loan.type === 'Home' ? 'State Bank of India (SBI)' : 'Unspecified Lender'),
+    lender: loan.lender || 'Unspecified Lender',
     rateType: loan.rateType || 'Floating',
     sanctionYear: loan.sanctionYear || 2026,
     occupancy: loan.occupancy || 'self-occupied',
@@ -163,35 +278,7 @@ function finalizePendingLoan(loan, prevProfile) {
   };
 }
 
-function buildOptimizeMessage(profile) {
-  const hasLoans = profile.loans.length > 0;
-  const hasCard = (profile.creditCard?.revolvingBalance || 0) > 0;
-  if (hasLoans) {
-    return {
-      text: `Snapshot ready! With ${profile.loans.length} active loan${profile.loans.length > 1 ? 's' : ''}${hasCard ? ' and an unpaid card balance' : ''}, pick what you want to check next.`,
-      chips: [],
-      showOptimizeActions: true,
-    };
-  }
-  if (hasCard) {
-    return {
-      text: `Snapshot ready! You have ${formatINR(profile.creditCard.revolvingBalance)} in unpaid card debt. Jump straight into your leak check, PDF auditor, or filtered alerts.`,
-      chips: [],
-      showOptimizeActions: true,
-    };
-  }
-  return {
-    text: 'Nice, debt-free profile! Your snapshot is ready. You can audit a policy PDF, inspect your cashflow, or review rule alerts.',
-    chips: [],
-    showOptimizeActions: true,
-  };
-}
-
-/**
- * Pure deterministic turn processor.
- * Returns { nextProfile, nextChatState, botMessage, profileCompleted }.
- */
-export function processChatTurn({ text, profile, chatState, profileCompleted }) {
+function debtOrEdit({ text, profile, chatState, profileCompleted }) {
   const parsed = parseFinancialMessage(text);
   let nextProfile = JSON.parse(JSON.stringify(profile));
   let nextChatState = JSON.parse(JSON.stringify(chatState));
@@ -207,7 +294,7 @@ export function processChatTurn({ text, profile, chatState, profileCompleted }) 
     updates.push(`Tax regime set to ${parsed.taxRegime === 'old' ? 'Old' : 'New'}`);
   }
 
-  if (parsed.income !== null) {
+  if (parsed.income !== null && !parsed.loanType) {
     nextProfile.takeHomeIncome = parsed.income;
     if (nextProfile.taxSlabAuto !== false) {
       nextProfile.taxSlab = estimateTaxSlab(parsed.income, nextProfile.taxRegime).rate;
@@ -260,257 +347,6 @@ export function processChatTurn({ text, profile, chatState, profileCompleted }) 
             ? ['Add another loan', 'Continue']
             : getLoanPromptChips(),
         showOptimizeActions: nextChatState.stage === 'optimize',
-      },
-    };
-  }
-
-  // 2) STAGE: income_spend (3-tier: keyword -> structural number inference -> non-blocking fallback)
-  if (nextChatState.stage === 'income_spend') {
-    let derivedSplitNote = '';
-    const hasExplicitBreakdown = parsed.bills !== null || parsed.lifestyle !== null;
-
-    // Handle 1-click disambiguation from previous ambiguous 2-number input
-    if (
-      nextChatState.lastAmbiguousSecondAmount !== null &&
-      /\btreat\s+as\s+(savings|spending)\b/i.test(parsed.raw)
-    ) {
-      const amt = nextChatState.lastAmbiguousSecondAmount;
-      nextChatState.lastAmbiguousSecondAmount = null;
-      const isSav = /savings/i.test(parsed.raw);
-      const expenseTotal = isSav
-        ? Math.max(0, nextProfile.takeHomeIncome - amt)
-        : Math.max(0, amt);
-      const { bills, lifestyle } = splitExpenseEstimate(expenseTotal);
-      nextProfile.householdBills = bills;
-      nextProfile.diningSubscriptions = lifestyle;
-      nextChatState.stage = 'loans_debt';
-      return {
-        nextProfile,
-        nextChatState,
-        profileCompleted: nextCompleted,
-        botMessage: {
-          id: `bot-${Date.now()}`,
-          role: 'bot',
-          text: isSav
-            ? `Got it, treating ${formatINR(amt)} as monthly savings (${formatINR(bills)} bills + ${formatINR(lifestyle)} lifestyle). Any active loans or unpaid credit card balances?`
-            : `Got it, treating ${formatINR(amt)} as total spending (${formatINR(bills)} bills + ${formatINR(lifestyle)} lifestyle). Any active loans or unpaid credit card balances?`,
-          chips: getLoanPromptChips(),
-        },
-      };
-    }
-
-    // Tier 2A: Structural positional inference when user enters 3 bare numbers ("29k, 14k, 5k")
-    if (
-      !hasExplicitBreakdown &&
-      parsed.income === null &&
-      parsed.monthlySavings === null &&
-      parsed.totalExpense === null &&
-      parsed.amounts.length >= 3
-    ) {
-      const [a, b, c] = parsed.amounts.map((x) => x.value);
-      nextProfile.takeHomeIncome = a;
-      nextProfile.householdBills = b;
-      nextProfile.diningSubscriptions = c;
-      if (nextProfile.taxSlabAuto !== false) {
-        nextProfile.taxSlab = estimateTaxSlab(a, nextProfile.taxRegime).rate;
-      }
-      nextChatState.stage = 'loans_debt';
-      nextChatState.fallbackCount = 0;
-      return {
-        nextProfile,
-        nextChatState,
-        profileCompleted: nextCompleted,
-        botMessage: {
-          id: `bot-${Date.now()}`,
-          role: 'bot',
-          text: `Read that as Income ${formatINR(a)}, Bills ${formatINR(b)}, Lifestyle ${formatINR(c)} (click any pill in the Snapshot Card to adjust). Any active loans or unpaid credit card balances?`,
-          chips: getLoanPromptChips(),
-        },
-      };
-    }
-
-    // Tier 2B: Structural 2-number inference when keywords are unclear ("29k and 10k")
-    if (
-      !hasExplicitBreakdown &&
-      parsed.monthlySavings === null &&
-      parsed.totalExpense === null &&
-      parsed.amounts.length === 2
-    ) {
-      const first = parsed.income ?? Math.max(parsed.amounts[0].value, parsed.amounts[1].value);
-      const second =
-        parsed.income !== null
-          ? parsed.amounts.find((a) => a.value !== parsed.income)?.value ?? parsed.amounts[1].value
-          : Math.min(parsed.amounts[0].value, parsed.amounts[1].value);
-
-      nextProfile.takeHomeIncome = first;
-      if (nextProfile.taxSlabAuto !== false) {
-        nextProfile.taxSlab = estimateTaxSlab(first, nextProfile.taxRegime).rate;
-      }
-      const { bills, lifestyle } = splitExpenseEstimate(second);
-      nextProfile.householdBills = bills;
-      nextProfile.diningSubscriptions = lifestyle;
-      nextChatState.lastAmbiguousSecondAmount = second;
-      nextChatState.fallbackCount = 0;
-      return {
-        nextProfile,
-        nextChatState,
-        profileCompleted: nextCompleted,
-        botMessage: {
-          id: `bot-${Date.now()}`,
-          role: 'bot',
-          text: `Saved ${formatINR(first)}/mo income. Should I treat ${formatINR(second)} as your total monthly spending or as what you save each month?`,
-          chips: ['Treat as spending', 'Treat as savings'],
-        },
-      };
-    }
-
-    // Tier 1: Derive total monthly spending from savings / totalExpense / rest intent
-    if (!hasExplicitBreakdown && nextProfile.takeHomeIncome > 0) {
-      if (parsed.monthlySavings !== null && parsed.monthlySavings <= nextProfile.takeHomeIncome) {
-        const inferredExpense = Math.max(0, nextProfile.takeHomeIncome - parsed.monthlySavings);
-        const { bills, lifestyle } = splitExpenseEstimate(inferredExpense);
-        nextProfile.householdBills = bills;
-        nextProfile.diningSubscriptions = lifestyle;
-        updates.push(`Saving ${formatShortINR(parsed.monthlySavings)}/mo`);
-        derivedSplitNote = `Estimated spending of ${formatINR(inferredExpense)}/mo (split as ${formatINR(bills)} bills + ${formatINR(lifestyle)} lifestyle, edit anytime in Snapshot). `;
-      } else if (parsed.totalExpense !== null && parsed.totalExpense >= 0) {
-        const { bills, lifestyle } = splitExpenseEstimate(parsed.totalExpense);
-        nextProfile.householdBills = bills;
-        nextProfile.diningSubscriptions = lifestyle;
-        updates.push(`Expenses ${formatShortINR(parsed.totalExpense)}/mo`);
-        derivedSplitNote = `Split ${formatINR(parsed.totalExpense)}/mo as ${formatINR(bills)} bills + ${formatINR(lifestyle)} lifestyle (edit anytime in Snapshot). `;
-      } else if (parsed.hasRestExpenseIntent) {
-        const remainingPool = Math.max(0, nextProfile.takeHomeIncome);
-        const { bills, lifestyle } = splitExpenseEstimate(remainingPool);
-        nextProfile.householdBills = bills;
-        nextProfile.diningSubscriptions = lifestyle;
-        nextChatState.stage = 'loans_debt';
-        nextChatState.debtSkipped = false;
-        nextChatState.awaitingLoanConfirm = false;
-        nextChatState.fallbackCount = 0;
-        return {
-          nextProfile,
-          nextChatState,
-          profileCompleted: nextCompleted,
-          botMessage: {
-            id: `bot-${Date.now()}`,
-            role: 'bot',
-            text: `Got it, I split it as ${formatINR(bills)} bills + ${formatINR(lifestyle)} lifestyle (adjust anytime in the Snapshot Card). Any active loans or unpaid credit card balances?`,
-            chips: getLoanPromptChips(),
-          },
-        };
-      }
-    }
-
-    // Tier 2C: Bare single amount
-    if (
-      parsed.income === null &&
-      parsed.bills === null &&
-      parsed.lifestyle === null &&
-      parsed.monthlySavings === null &&
-      parsed.totalExpense === null &&
-      parsed.bareAmount !== null
-    ) {
-      if (!nextProfile.takeHomeIncome) {
-        nextProfile.takeHomeIncome = parsed.bareAmount;
-        if (nextProfile.taxSlabAuto !== false) {
-          nextProfile.taxSlab = estimateTaxSlab(parsed.bareAmount, nextProfile.taxRegime).rate;
-        }
-        updates.push(`Income ${formatShortINR(parsed.bareAmount)}/mo`);
-      } else if (!nextProfile.householdBills) {
-        nextProfile.householdBills = parsed.bareAmount;
-        updates.push(`Bills ${formatShortINR(parsed.bareAmount)}/mo`);
-      } else {
-        nextProfile.diningSubscriptions = parsed.bareAmount;
-        updates.push(`Lifestyle ${formatShortINR(parsed.bareAmount)}/mo`);
-      }
-    }
-
-    // Still missing income -> non-blocking fallback after first miss (switch to form button!)
-    if (!nextProfile.takeHomeIncome || nextProfile.takeHomeIncome <= 0) {
-      nextChatState.fallbackCount = (nextChatState.fallbackCount || 0) + 1;
-      const repeated = nextChatState.fallbackCount >= 2;
-      return {
-        nextProfile,
-        nextChatState,
-        profileCompleted: nextCompleted,
-        botMessage: {
-          id: `bot-${Date.now()}`,
-          role: 'bot',
-          text: repeated
-            ? "Since this runs offline without an external AI model, I need a number or a quick click to keep going. Pick a salary below or tap Edit as form."
-            : 'I still need your monthly take-home salary first (for example: "35k salary, 15k bills, 5k lifestyle" or just "35k").',
-          chips: [
-            '₹25K salary, ₹10K bills, ₹3K lifestyle',
-            '₹35K salary, ₹15K bills, ₹5K lifestyle',
-            '₹80K salary, ₹30K bills, ₹10K lifestyle',
-          ],
-          showSampleButton: true,
-          showFormShortcut: repeated,
-        },
-      };
-    }
-
-    // Tier 3: Never loop on "varies / idk / random phrasing" once income is known
-    const hasAnySpend =
-      parsed.bills !== null ||
-      parsed.lifestyle !== null ||
-      parsed.monthlySavings !== null ||
-      parsed.totalExpense !== null ||
-      nextProfile.householdBills > 0 ||
-      nextProfile.diningSubscriptions > 0;
-
-    if (!hasAnySpend && !parsed.continueIntent && !parsed.isUncertain) {
-      const alreadyAsked = Boolean(nextChatState.askedSpendOnce);
-      nextChatState.askedSpendOnce = true;
-      if (!alreadyAsked) {
-        return {
-          nextProfile,
-          nextChatState,
-          profileCompleted: nextCompleted,
-          botMessage: {
-            id: `bot-${Date.now()}`,
-            role: 'bot',
-            text: `Saved ${formatINR(nextProfile.takeHomeIncome)}/mo take-home pay. Roughly how much goes to bills and lifestyle (or how much do you save)?`,
-            chips: getSpendChips(nextProfile.takeHomeIncome),
-          },
-        };
-      }
-      // Second non-numeric reply: stop nagging, offer clean structured choices + form switch!
-      return {
-        nextProfile,
-        nextChatState,
-        profileCompleted: nextCompleted,
-        botMessage: {
-          id: `bot-${Date.now()}`,
-          role: 'bot',
-          text: 'No problem, I could not read an exact spend split from that wording. Tap a preset, switch to Edit as form, or Continue to loans and edit bills anytime later.',
-          chips: [...getSpendChips(nextProfile.takeHomeIncome), 'Continue'],
-          showFormShortcut: true,
-        },
-      };
-    }
-
-    // Move to Stage 2 (Conditional Loans & Debt branch)
-    nextChatState.stage = 'loans_debt';
-    nextChatState.debtSkipped = false;
-    nextChatState.awaitingLoanConfirm = false;
-    nextChatState.askedSpendOnce = false;
-    nextChatState.fallbackCount = 0;
-    const prefix = updates.length > 0 ? `Saved (${updates.join(', ')}). ` : '';
-    const uncertainNote =
-      !hasAnySpend && parsed.isUncertain
-        ? 'Okay, leaving bills editable at ₹0 in the Snapshot Card. '
-        : '';
-    return {
-      nextProfile,
-      nextChatState,
-      profileCompleted: nextCompleted,
-      botMessage: {
-        id: `bot-${Date.now()}`,
-        role: 'bot',
-        text: `${prefix}${derivedSplitNote}${uncertainNote}Any active loans (home, education, car, personal) or unpaid credit card balances?`,
-        chips: getLoanPromptChips(),
       },
     };
   }
@@ -696,7 +532,7 @@ export function processChatTurn({ text, profile, chatState, profileCompleted }) 
         botMessage: {
           id: `bot-${Date.now()}`,
           role: 'bot',
-          ...buildOptimizeMessage(nextProfile),
+          text: 'Your debt details are up to date.',
         },
       };
     }
@@ -729,7 +565,7 @@ export function processChatTurn({ text, profile, chatState, profileCompleted }) 
         botMessage: {
           id: `bot-${Date.now()}`,
           role: 'bot',
-          ...buildOptimizeMessage(nextProfile),
+          text: 'Your debt details are up to date.',
         },
       };
     }
@@ -857,7 +693,7 @@ export function processChatTurn({ text, profile, chatState, profileCompleted }) 
   if (parsed.addAnotherLoan || parsed.loanType) {
     nextChatState.stage = 'loans_debt';
     nextChatState.debtSkipped = false;
-    return processChatTurn({
+    return debtOrEdit({
       text,
       profile: nextProfile,
       chatState: nextChatState,
@@ -865,62 +701,8 @@ export function processChatTurn({ text, profile, chatState, profileCompleted }) 
     });
   }
 
-  if (updates.length > 0) {
-    return {
-      nextProfile,
-      nextChatState,
-      profileCompleted: nextCompleted,
-      botMessage: {
-        id: `bot-${Date.now()}`,
-        role: 'bot',
-        text: `Updated: ${updates.join(', ')}.`,
-        chips: [],
-        showOptimizeActions: true,
-      },
-    };
-  }
-
-  // Keep the open chat responsive after intake. This app runs entirely in the
-  // browser, so handle common small talk locally and make the fallback refer
-  // to the user's actual message instead of replaying the same canned prompt.
-  const conversationalText = String(text || '').trim();
-  let conversationalReply = '';
-
-  if (/^(hi|hello|hey|good morning|good afternoon|good evening)[!. ]*$/i.test(conversationalText)) {
-    conversationalReply = 'Hi! What would you like to work on? You can ask about your cash flow, update a profile number, or explore a loan option.';
-  } else if (/^(thanks|thank you|thx|cheers)[!. ]*$/i.test(conversationalText)) {
-    conversationalReply = 'You’re welcome. What would you like to look at next?';
-  } else if (/^(who are you|what can you do|help|what do you do)[?.! ]*$/i.test(conversationalText)) {
-    conversationalReply = 'I can update the financial details in this profile and show cash flow, loan, and prepayment tools. For example, try “salary is 60k” or “add car loan”.';
-  } else if (/^(bye|goodbye|see you)[!. ]*$/i.test(conversationalText)) {
-    conversationalReply = 'Take care! Your profile stays saved in this browser, so you can come back to it later.';
-  }
-
-  if (conversationalReply) {
-    return {
-      nextProfile,
-      nextChatState,
-      profileCompleted: nextCompleted,
-      botMessage: {
-        id: `bot-${Date.now()}`,
-        role: 'bot',
-        text: conversationalReply,
-        chips: [],
-        showOptimizeActions: true,
-      },
-    };
-  }
-
   return {
-    nextProfile,
-    nextChatState,
-    profileCompleted: nextCompleted,
-    botMessage: {
-      id: `bot-${Date.now()}`,
-      role: 'bot',
-      text: `I’ve got “${conversationalText.slice(0, 100)}”, but I couldn’t map it to a profile change or a chat action. You can ask a question, or describe a financial update like “salary is 60k”.`,
-      chips: [],
-      showOptimizeActions: true,
-    },
+    nextProfile, nextChatState, profileCompleted,
+    botMessage: { id: 'bot-' + Date.now(), role: 'bot', text: updates.join(', ') || 'Review your numbers below.' },
   };
 }

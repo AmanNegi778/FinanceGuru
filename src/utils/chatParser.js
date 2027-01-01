@@ -91,7 +91,7 @@ export function extractAmounts(text) {
     if (/^\s*(yrs?|years?|mo|mos|months?)\b/i.test(after) && !unit) continue;
     // Skip obvious years like 2024, 2025, 2026 when bare without ₹ or unit
     const rawVal = Number(rawNum.replace(/,/g, ''));
-    if (!unit && !/[₹]|rs\.?|inr/i.test(m[0]) && rawVal >= 1990 && rawVal <= 2035) continue;
+    if (!unit && !/[₹]|rs\.?|inr/i.test(m[0]) && rawVal >= 1990 && rawVal <= 2035 && /(?:in|since|year)\s*$/i.test(before)) continue;
     // Skip tiny bare numbers (< 100) unless user explicitly wrote 0
     if (!unit && rawVal > 0 && rawVal < 100 && !/[₹]/.test(m[0])) continue;
 
@@ -244,7 +244,7 @@ function findKeywordAmount(text, keywordRegex) {
           : kw.start >= amt.end
           ? kw.start - amt.end
           : 0;
-      if (dist <= 28 && dist < bestDist) {
+      if (!/[,;]|\band\b/i.test(s.slice(Math.min(kw.end,amt.end),Math.max(kw.start,amt.start))) && dist <= 28 && dist < bestDist) {
         bestDist = dist;
         best = amt.value;
       }
@@ -253,7 +253,7 @@ function findKeywordAmount(text, keywordRegex) {
   return best;
 }
 
-const KW_INCOME = /\b(salary|take[\s-]*home|income|earn|earning|pay|inflow|in[\s-]*hand)\b/i;
+const KW_INCOME = /\b(salary|take[\s-]*home|income|earn|earning|make|inflow|in[\s-]*hand)\b/i;
 const KW_SAVINGS = /\b(save|saving|savings|saved|leftover|put\s+aside|invest|surplus|bachat|keep)\b/i;
 const KW_TOTAL_EXPENSE = /\b(expenses?|spend|spending|spent|outflow|kharcha)\b/i;
 const KW_BILLS = /\b(bills?|grocer(?:y|ies)|rent|utilit(?:y|ies)|essentials?|household|fixed\s*spend)\b/i;
@@ -272,8 +272,14 @@ export function parseFinancialMessage(rawText) {
   const income = findKeywordAmount(text, KW_INCOME);
   const monthlySavings = findKeywordAmount(text, KW_SAVINGS);
   const totalExpense = findKeywordAmount(text, KW_TOTAL_EXPENSE);
-  const bills = findKeywordAmount(text, KW_BILLS);
-  const lifestyle = findKeywordAmount(text, KW_LIFESTYLE);
+  // Sum independently labelled items, preserving Indian digit grouping.
+  const parts = text.split(/(?:,(?!\d)|;|\+|\band\b)/i);
+  function expenseTotal(pattern) {
+    const values = parts.map(part => findKeywordAmount(part, pattern)).filter(value => value !== null);
+    return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
+  }
+  const bills = expenseTotal(KW_BILLS);
+  const lifestyle = expenseTotal(KW_LIFESTYLE);
   const emi = findKeywordAmount(text, KW_EMI);
   const principal = findKeywordAmount(text, KW_PRINCIPAL);
 

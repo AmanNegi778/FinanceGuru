@@ -1,218 +1,65 @@
-/**
- * Free, ready-to-use AI Bot helper (zero API key, zero backend).
- * Uses Pollinations free public text endpoint with a fast timeout and
- * falls back seamlessly to RupeeGuard's deterministic financial plan builder
- * so the bot ALWAYS replies and generates a concrete plan even offline.
- */
+import { computeCashflowSnapshot, formatINR as money } from './financeEngine.js';
 
-import { computeProfileTotals, simulatePrepayment, formatINR } from './financeMath.js';
+export const rateSource = 'https://www.nsiindia.gov.in/InternalPage.aspx?Id_Pk=132';
+export const published = { quarter: '2026-Q4', td: 6.9, rd: 6.7, ppf: 7.1, nsc: 7.7 };
+export const goals = ['Emergency fund', 'Within a year', 'Five years', 'Retirement', 'Pay off debt'];
 
-/**
- * Deterministically builds a ranked 1-to-4 financial action plan from live profile numbers.
- */
-export function buildPersonalizedPlan(profile) {
-  const totals = computeProfileTotals(profile);
-  const steps = [];
-
-  // 1. High-interest Credit Card Debt
-  if (totals.cardRevolving > 0) {
-    const fdAmount = Number(profile.assets?.fdAmount || 0);
-    const overlap = Math.min(totals.cardRevolving, fdAmount);
-    steps.push({
-      priority: 1,
-      tag: 'Urgent',
-      title: `Clear ${formatINR(totals.cardRevolving)} unpaid credit card balance`,
-      detail:
-        overlap > 0
-          ? `Use ${formatINR(overlap)} from your lower-yield FD to stop ~${formatINR(totals.annualCardCost)}/yr in card interest + 18% GST.`
-          : `Direct your monthly surplus (${formatINR(Math.max(0, totals.monthlyLeft))}/mo) to clear card debt first (~42% APR + 18% GST).`,
-    });
-  }
-
-  // 2. Surplus / Deficit & Emergency Buffer
-  const essentialMonthly = Math.max(1, totals.bills + totals.totalEmi);
-  const target3Mo = essentialMonthly * 3;
-  const liquidPool =
-    Number(profile.assets?.savingsCash || 0) + Number(profile.assets?.fdAmount || 0);
-
-  if (totals.monthlyLeft < 0) {
-    steps.push({
-      priority: steps.length + 1,
-      tag: 'Fix Deficit',
-      title: `Close ${formatINR(Math.abs(totals.monthlyLeft))}/mo cashflow deficit`,
-      detail: `Trim discretionary lifestyle spend (${formatINR(totals.lifestyleTotal)}/mo) before committing to new EMIs or investments.`,
-    });
-  } else if (liquidPool < target3Mo) {
-    const gap = Math.max(0, target3Mo - liquidPool);
-    steps.push({
-      priority: steps.length + 1,
-      tag: 'Safety Net',
-      title: `Build 3-month emergency buffer (+${formatINR(gap)})`,
-      detail: `Keep ${formatINR(target3Mo)} liquid across savings/FD to cover 3 months of bills & EMIs (${formatINR(essentialMonthly)}/mo).`,
-    });
-  } else {
-    steps.push({
-      priority: steps.length + 1,
-      tag: 'Healthy',
-      title: `Emergency buffer covered (${(liquidPool / essentialMonthly).toFixed(1)} months)`,
-      detail: `You have ${formatINR(totals.monthlyLeft)}/mo leftover surplus ready to deploy.`,
-    });
-  }
-
-  // 3. Loan Prepayment (Highest Rate Loan)
-  if (totals.loanSummaries.length > 0) {
-    const sorted = [...totals.loanSummaries].sort(
-      (a, b) => Number(b.annualRatePercent) - Number(a.annualRatePercent)
-    );
-    const topLoan = sorted[0];
-    const extra = Math.min(10000, Math.max(2000, Math.round(Math.max(0, totals.monthlyLeft) * 0.5)));
-    const sim = simulatePrepayment(
-      topLoan.principal,
-      topLoan.annualRatePercent,
-      topLoan.remainingMonths,
-      extra,
-      totals.monthlyLeft
-    );
-    steps.push({
-      priority: steps.length + 1,
-      tag: 'Save Interest',
-      title: `Prepay ${topLoan.type} Loan (${Number(topLoan.annualRatePercent).toFixed(2)}% p.a.)`,
-      detail:
-        sim.ok && sim.interestSaved > 0
-          ? `Adding ${formatINR(extra)}/mo with "Reduce Tenure" saves ${formatINR(sim.interestSaved)} in interest and cuts ${sim.monthsSaved} months.`
-          : `Instruct your lender in writing to apply extra principal toward "Reduce Tenure" (not EMI).`,
-    });
-  }
-
-  // 4. Tax Regime & Fine-Print Shield
-  const hasHomeOrEdu = (profile.loans || []).some(
-    (l) => l.type === 'Home' || l.type === 'Education'
-  );
-  if (profile.taxRegime === 'new' && hasHomeOrEdu) {
-    steps.push({
-      priority: steps.length + 1,
-      tag: 'Tax Check',
-      title: 'New Tax Regime blocks loan interest deductions',
-      detail:
-        'Under Income-tax Act 2025, self-occupied home & education loan (Sec 129) deductions are not available in New Regime. Compare Old vs. New before filing.',
-    });
-  } else {
-    steps.push({
-      priority: steps.length + 1,
-      tag: 'Protect',
-      title: 'Audit your KFS vs. Sanction Letter',
-      detail:
-        'Check for undisclosed fees (RBI/2024-25/18) and zero prepayment penalty on 2026+ floating individual loans (RBI/2025-26/64).',
-    });
-  }
-
-  return steps;
+export function quarter(date = new Date()) {
+  const ist = new Date(date.getTime() + 330 * 60000);
+  return ist.getUTCFullYear() + '-Q' + (1 + Math.floor(ist.getUTCMonth() / 3));
 }
 
-function buildLocalFallbackReply(userMessage, profile, planSteps) {
-  const totals = computeProfileTotals(profile);
-  const q = String(userMessage || '').toLowerCase();
-
-  if (/\b(tax|regime|old|new|80e|129|slab)\b/.test(q)) {
-    return `You are on the ${profile.taxRegime === 'old' ? 'Old' : 'New'} Tax Regime (${Math.round(
-      (profile.taxSlab || 0) * 100
-    )}% slab). Remember that in New Regime, self-occupied home loan and education loan (Sec 129) interest deductions do not apply. Here is your updated action plan:`;
+export function monthlyReview(profile) {
+  const s = computeCashflowSnapshot(profile);
+  const premium = Math.round(s.annualInsurancePremium / 12);
+  const left = s.monthlySurplus - premium;
+  const card = profile.creditCard.revolvingBalance;
+  const interest = Math.round(card * profile.creditCard.monthlyRatePercent / 100);
+  const cash = profile.assets.savingsCash;
+  const target = 3 * (profile.householdBills + s.totalLoanEmi + premium);
+  const gap = Math.max(0, target - cash);
+  const flex = profile.diningSubscriptions;
+  const trim = Math.round(flex / 10);
+  const goal = profile.goal;
+  const spending = profile.combinedSpend
+    ? 'You gave one spending total. Separate essentials from optional purchases before deciding what to cut.'
+    : flex > 0
+      ? `You listed ${money(flex)} for flexible spending. If you find 10% you could skip, that frees ${money(trim)} a month or ${money(trim * 12)} a year. Check recurring charges first.`
+      : 'No optional spending was listed. Check your last statement for unused renewals before assuming there is anything to cut.';
+  const cost = card > 0
+    ? `At ${profile.creditCard.monthlyRatePercent}% a month, ${money(card)} on the card could cost about ${money(interest)} in one month before fees and tax. Check the rate against your statement. `
+    : '';
+  let action;
+  if (left <= 0) {
+    action = left < 0 ? `Close the ${money(-left)} monthly gap before committing to a deposit.`
+      : 'There is no room for a new deposit this month. Review recurring bills first.';
+  } else if (card > 0) {
+    action = `Keep essentials and minimum payments covered. Up to ${money(Math.min(card, left))} could go toward the card this month before starting a deposit.`;
+  } else if (goal === 'Pay off debt' && profile.loans.length) {
+    const loan = [...profile.loans].sort((a,b) => b.annualRatePercent - a.annualRatePercent)[0];
+    action = `Compare an extra payment on your ${loan.type.toLowerCase()} loan (${loan.annualRatePercent}%) with keeping cash available. Check your lender’s prepayment terms first.`;
+  } else if (gap && !profile.cashUnknown) {
+    action = `Three months of bills, premiums and EMIs would be ${money(target)}. You’re ${money(gap)} short. Setting aside ${money(Math.min(gap, left))} a month would close that gap in about ${Math.ceil(gap / left)} month(s). Keep this money easy to withdraw.`;
+  } else if (profile.cashUnknown || goal === 'Emergency fund' || goal === 'Within a year') {
+    action = 'Keep money for emergencies and near-term expenses accessible. Check what you already have in cash before locking any of it away.';
+  } else {
+    action = `If this month is typical, setting aside half the balance would give you ${money(Math.floor(left / 2) * 12)} in a year before interest. Check irregular expenses first.`;
   }
-
-  if (/\b(prepay|emi|tenure|loan|interest|save)\b/.test(q) && totals.loanSummaries.length > 0) {
-    const top = totals.loanSummaries[0];
-    return `With ${formatINR(totals.monthlyLeft)}/mo left after bills and EMIs, your best lever is prepaying your ${top.type} Loan (${top.annualRatePercent}%) and telling the bank to "Reduce Tenure, not EMI." Here is your step-by-step plan:`;
-  }
-
-  if (/\b(card|credit|debt)\b/.test(q) && totals.cardRevolving > 0) {
-    return `Your ${formatINR(totals.cardRevolving)} unpaid card balance costs roughly ${formatINR(
-      totals.annualCardCost
-    )}/yr (42% APR + 18% GST). Clearing this beats every FD or savings return. Here is your plan:`;
-  }
-
-  return `Based on ${formatINR(totals.monthlyIncome)}/mo income, ${formatINR(
-    totals.totalOutflow
-  )}/mo outflow, and ${formatINR(totals.monthlyLeft)}/mo left, here is your personalized RupeeGuard plan:`;
-}
-
-/**
- * Queries the free zero-key Pollinations AI endpoint with a 5.5s timeout,
- * falling back cleanly to the deterministic local advisor if offline/unavailable.
- */
-export async function askFreeAiBot({ userMessage, profile, history = [] }) {
-  const totals = computeProfileTotals(profile);
-  const planSteps = buildPersonalizedPlan(profile);
-
-  const summaryContext = {
-    monthlyIncome: totals.monthlyIncome,
-    bills: totals.bills,
-    lifestyle: totals.lifestyleTotal,
-    totalEmi: totals.totalEmi,
-    monthlyLeft: totals.monthlyLeft,
-    taxRegime: profile.taxRegime,
-    creditCardRevolving: totals.cardRevolving,
-    loans: totals.loanSummaries.map((l) => ({
-      type: l.type,
-      principal: l.principal,
-      rate: l.annualRatePercent,
-      monthsLeft: l.remainingMonths,
-      emi: l.computedEmi,
-    })),
-    computedPlanTop2: planSteps.slice(0, 2).map((s) => s.title),
+  const options = {
+    td: ['Post Office Time Deposit', 'One lump sum for a full year. Check the withdrawal terms if your date could change.'],
+    rd: ['Post Office Recurring Deposit', 'Monthly deposits over five years. Compare this if your income is predictable.'],
+    nsc: ['National Savings Certificate', 'A five-year option for an existing lump sum. Early access is limited.'],
+    ppf: ['Public Provident Fund', 'A long-term account with a 15-year term. Rates can change during the term.'],
   };
-
-  const recent = history
-    .slice(-4)
-    .map((m) => `${m.role === 'user' ? 'User' : 'Bot'}: ${m.text}`)
-    .join('\n');
-
-  const prompt = `You are RupeeGuard's friendly, concise Indian personal finance helper.
-User's live financial snapshot: ${JSON.stringify(summaryContext)}
-Recent chat:
-${recent}
-User just asked: "${userMessage}"
-
-Reply in 2 to 3 clear, practical sentences using Indian Rupee formatting (₹) and their exact numbers above. Do not use em-dashes. End by introducing the action plan shown below.`;
-
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5500);
-    const res = await fetch('https://text.pollinations.ai/', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        messages: [
-          {
-            role: 'system',
-            content:
-              'You are RupeeGuard, a concise Indian personal finance assistant. Never invent numbers.',
-          },
-          { role: 'user', content: prompt },
-        ],
-        model: 'openai',
-      }),
-    });
-    clearTimeout(timer);
-
-    if (res.ok) {
-      const text = (await res.text()).trim();
-      if (text && text.length > 15 && !text.startsWith('<!doctype')) {
-        return {
-          reply: text.replace(/—|–/g, ', '),
-          planSteps,
-          source: 'free-ai',
-        };
-      }
-    }
-  } catch {
-    // Offline or timeout: fall through seamlessly to deterministic local advisor
-  }
-
+  const order = goal === 'Retirement' ? ['ppf','rd','nsc','td']
+    : goal === 'Five years' ? ['rd','nsc','td','ppf'] : ['td','rd','nsc','ppf'];
   return {
-    reply: buildLocalFallbackReply(userMessage, profile, planSteps),
-    planSteps,
-    source: 'local-advisor',
+    left, premium, spending: cost + spending, action,
+    rows: [['Take-home pay', profile.takeHomeIncome], [profile.combinedSpend ? 'Combined spending' : 'Essential bills', profile.householdBills],
+      ...(!profile.combinedSpend ? [['Flexible spending', flex]] : []),
+      ['Loan EMIs', s.totalLoanEmi], ['Additional card purchases', profile.creditCard.monthlySpend],
+      ['Annual premiums ÷ 12', premium]],
+    schemes: order.map(key => [key, ...options[key]]),
   };
 }
 

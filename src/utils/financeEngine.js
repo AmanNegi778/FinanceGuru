@@ -1263,8 +1263,24 @@ export function parseBankStatementCSV(csvText) {
   const monthlyCardSpend = Math.round(totalCardSpend / monthCount);
   const monthlyEmiTotal = Math.round(totalEmis / monthCount);
 
+  // Require the same charge in distinct months. Keep raw narrations out of storage.
+  const repeats = new Map();
+  for (const { date, desc, debit, category } of rowsParsed) {
+    if (!debit || category === 'emi' || category === 'card') continue;
+    const month = monthKeyFromDate(date);
+    const label = desc.match(/\b(?:netflix|spotify|hotstar|youtube premium|amazon prime|subscription|maintenance fee|service charge|bank charge|late fee|sms charge|annual fee|autopay)\b/i)?.[0];
+    if (!label || month === 'unknown') continue;
+    const key = desc.toLowerCase() + '|' + debit;
+    if (!repeats.has(key)) repeats.set(key, { label, debit, months: new Set() });
+    repeats.get(key).months.add(month);
+  }
+  const recurring = Array.from(repeats.values()).filter(r=>r.months.size>=2)
+    .map(r=>({label:r.label, debit:r.debit, months:r.months.size}))
+    .sort((a,b)=>b.debit-a.debit).slice(0,10);
+
   return {
     ok: true,
+    recurring,
     rowCount: rowsParsed.length,
     monthCount,
     monthlyIncome,
@@ -1385,7 +1401,7 @@ export function buildAudioBriefingScript({ lang, profile, snapshot, rescue }) {
 
   if (lang === 'hi') {
     const parts = [
-      `Namaste. Ye aapka RupeeGuard summary hai.`,
+      `Namaste. Ye aapka FinanceGuru summary hai.`,
       `Aapki monthly take-home income ${Math.round(snapshot.takeHomeIncome)} rupaye hai, total bills aur EMI ${Math.round(snapshot.totalOutflow)} rupaye, aur mahine ka surplus ${surplus} rupaye hai.`,
     ];
     if (rescue.cardTrap.active && rescue.cardTrap.hasOverlap) {
@@ -1410,7 +1426,7 @@ export function buildAudioBriefingScript({ lang, profile, snapshot, rescue }) {
   }
 
   const parts = [
-    `Hello. Here is your RupeeGuard private financial summary.`,
+    `Hello. Here is your FinanceGuru private financial summary.`,
     `Your monthly take-home income is ${Math.round(snapshot.takeHomeIncome)} rupees, total bills and EMIs are ${Math.round(snapshot.totalOutflow)} rupees, leaving a monthly surplus of ${surplus} rupees.`,
   ];
   if (rescue.cardTrap.active && rescue.cardTrap.hasOverlap) {

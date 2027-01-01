@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Send,
   RotateCcw,
-  Check,
   TrendingDown,
   FileSearch,
   BellRing,
@@ -11,7 +10,6 @@ import {
   PanelRightOpen,
   ArrowRight,
   MessageSquare,
-  Bot,
 } from 'lucide-react';
 import {
   CHAT_STAGES,
@@ -24,7 +22,7 @@ import {
   formatShortINR,
   formatTenureMonths,
 } from '../utils/financeMath';
-import { askFreeAiBot, buildPersonalizedPlan } from '../utils/aiHelper';
+import MonthlyReview from './MonthlyReview';
 import ProfileSnapshotCard from './ProfileSnapshotCard';
 import ProfileForm from './ProfileForm';
 
@@ -43,7 +41,6 @@ export default function GuidedChatIntake({
   onQuickPrepay,
 }) {
   const [inputValue, setInputValue] = useState('');
-  const [isAiReplying, setIsAiReplying] = useState(false);
   const [viewMode, setViewMode] = useState('chat'); // 'chat' | 'form'
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [quickExtra, setQuickExtra] = useState(null);
@@ -52,14 +49,22 @@ export default function GuidedChatIntake({
 
   const totals = computeProfileTotals(profile);
 
-  // Auto-scroll chat log cleanly when messages arrive
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [chatMessages, quickExtra, isAiReplying]);
+    const log = scrollEndRef.current;
+    const last = log?.lastElementChild;
+    if (!last) return;
+    const question = chatMessages.at(-2)?.text || '';
+    const comparison = last.querySelector('details[open]');
+    if (comparison && /schemes?|invest|deposit|ppf|nsc|where.*put/i.test(question)) {
+      log.scrollTop = comparison.offsetTop - 24;
+    } else {
+      log.scrollTop = last.offsetTop - 20;
+    }
+  }, [chatMessages, viewMode]);
 
-  const handleSend = async (rawText) => {
+  const handleSend = (rawText) => {
     const trimmed = String(rawText || '').trim();
-    if (!trimmed || isAiReplying) return;
+    if (!trimmed) return;
 
     const userMsg = {
       id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -80,69 +85,9 @@ export default function GuidedChatIntake({
       onMarkComplete();
     }
 
-    const profileWasUpdated =
-      JSON.stringify(result.nextProfile) !== JSON.stringify(profile);
-    const chatFlowWasUpdated =
-      JSON.stringify(result.nextChatState) !== JSON.stringify(chatState);
-    const reachedOptimize =
-      result.nextChatState.stage === 'optimize' && chatState.stage !== 'optimize';
-    const askedPlanOrQuestion =
-      /\b(plan|advice|suggest|help|why|how|should|what|tax|prepay|save|strategy|recommend)\b/i.test(
-        trimmed
-      ) || trimmed.includes('?');
-
-    // Automatically attach a personalized plan when entering Stage 3 (Optimize)
-    if (reachedOptimize) {
-      const planSteps = buildPersonalizedPlan(result.nextProfile);
-      setChatMessages((prev) => [
-        ...prev,
-        userMsg,
-        {
-          ...result.botMessage,
-          planSteps,
-          chips: ['Make a detailed plan', 'How to save on taxes?', 'Prepayment strategy?'],
-        },
-      ]);
-      setInputValue('');
-      inputRef.current?.focus();
-      return;
-    }
-
-    // Use the free ready AI bot when user asks a question or requests a plan (no API key needed!)
-    const shouldUseFreeAi =
-      (result.nextChatState.stage === 'optimize' &&
-        (!chatFlowWasUpdated && !profileWasUpdated)) ||
-      (result.nextProfile.takeHomeIncome > 0 && askedPlanOrQuestion && !chatFlowWasUpdated);
-
-    setChatMessages((prev) => [...prev, userMsg]);
+    setChatMessages(prev => [...prev, userMsg, result.botMessage]);
     setInputValue('');
-
-    if (shouldUseFreeAi) {
-      setIsAiReplying(true);
-      try {
-        const aiReply = await askFreeAiBot({
-          userMessage: trimmed,
-          profile: result.nextProfile,
-          history: [...chatMessages, userMsg],
-        });
-        setChatMessages((prev) => [
-          ...prev,
-          {
-            id: `bot-${Date.now()}`,
-            role: 'bot',
-            text: aiReply.reply,
-            planSteps: aiReply.planSteps,
-            chips: ['How to save on taxes?', 'Prepayment strategy?'],
-            showOptimizeActions: true,
-          },
-        ]);
-      } finally {
-        setIsAiReplying(false);
-      }
-    } else {
-      setChatMessages((prev) => [...prev, result.botMessage]);
-    }
-    inputRef.current?.focus();
+    inputRef.current?.focus({ preventScroll: true });
   };
 
   const handleSubmit = (e) => {
@@ -186,7 +131,7 @@ export default function GuidedChatIntake({
           </span>
           <span className="hidden items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[10px] text-zinc-400 sm:inline-flex">
             <Lock className="h-2.5 w-2.5 text-emerald-400" />
-            Local-only · No server storage
+            Profile stays on this device
           </span>
         </div>
 
@@ -200,56 +145,18 @@ export default function GuidedChatIntake({
           className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/35 bg-rose-500/10 px-3.5 py-1.5 text-xs font-semibold text-rose-300 transition hover:border-rose-400/60 hover:bg-rose-500/20 cursor-pointer"
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          Clear Previous Entries
+          Reset profile
         </button>
       </div>
 
-      {/* Compact Dynamic Progress Strip */}
-      <div className="mb-5 flex flex-wrap items-center gap-2">
-        {CHAT_STAGES.map((stage, idx) => {
-          const isCurrent = chatState.stage === stage.id;
-          const isSkipped = stage.id === 'loans_debt' && chatState.debtSkipped;
-          const isDone =
-            idx < activeStageIdx ||
-            isSkipped ||
-            (stage.id === 'optimize' && profileCompleted);
-
-          return (
-            <React.Fragment key={stage.id}>
-              <div
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                  isCurrent
-                    ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-300'
-                    : isDone
-                    ? 'border-white/15 bg-white/[0.06] text-white'
-                    : 'border-white/[0.08] bg-black/40 text-zinc-500'
-                }`}
-              >
-                {isDone && !isCurrent ? (
-                  <Check className="h-3 w-3 text-emerald-400" />
-                ) : (
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      isCurrent ? 'bg-emerald-400' : 'bg-zinc-600'
-                    }`}
-                  />
-                )}
-                <span>{stage.label}</span>
-                {isSkipped && (
-                  <span className="font-mono text-[9px] text-zinc-400">(No debt)</span>
-                )}
-              </div>
-              {idx < CHAT_STAGES.length - 1 && (
-                <ArrowRight className="h-3 w-3 text-zinc-700" />
-              )}
-            </React.Fragment>
-          );
-        })}
-
-        <span className="ml-auto inline-flex items-center gap-1 text-[10px] text-zinc-500 sm:hidden">
-          <Lock className="h-2.5 w-2.5 text-emerald-400" />
-          Local-only · No server storage
-        </span>
+      <div className="mb-5 flex items-center gap-4 text-xs text-zinc-300">
+        <span>{CHAT_STAGES[activeStageIdx]?.label}</span>
+        <div className="flex flex-1 gap-1" aria-hidden="true">
+          {CHAT_STAGES.map((stage, i) => (
+            <span key={stage.id} className={i <= activeStageIdx ? 'h-1 flex-1 rounded bg-emerald-400' : 'h-1 flex-1 rounded bg-white/15'} />
+          ))}
+        </div>
+        <span>{activeStageIdx + 1} of {CHAT_STAGES.length}</span>
       </div>
 
       {/* Mode Switch: Chat Split-Screen vs. Edit as Form */}
@@ -270,7 +177,9 @@ export default function GuidedChatIntake({
             setProfile={setProfile}
             onDone={() => {
               onMarkComplete();
-              onOpenStep('step-cashflow');
+              setChatState({ stage: 'optimize' });
+              setChatMessages(prev => [...prev, { id: 'review-' + Date.now(), role: 'bot', text: 'Here’s the review based on your form.', chips: ['Compare schemes', 'Change goal'], showOptimizeActions: true }]);
+              setViewMode('chat');
             }}
             onClearAll={onClearAll}
           />
@@ -279,33 +188,22 @@ export default function GuidedChatIntake({
         /* Responsive Split-Screen: 60% Guided Chat + 40% Sticky Live Snapshot */
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
           {/* LEFT (~60%): Guided Chat Panel */}
-          <div className="rg-glass flex h-[540px] flex-col overflow-hidden sm:h-[580px] lg:col-span-7 lg:h-[620px]">
+          <div className="flex h-[min(680px,72dvh)] min-h-[440px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0e1110] lg:col-span-7">
             {/* Chat Header */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3.5">
               <div>
                 <div className="flex items-center gap-2">
-                  <h1 className="text-sm font-bold text-white">RupeeGuard AI Helper</h1>
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
-                    <Bot className="h-3 w-3" />
-                    Free · Ready
-                  </span>
+                  <h1 className="text-base font-semibold tracking-tight text-white">Your money, month by month</h1>
                 </div>
-                <p className="text-[11px] text-zinc-500">
-                  Enter your numbers, ask any question, and get an instant financial plan.
-                </p>
+                <p className="mt-1 text-xs text-zinc-400">Round numbers are fine. Leave out account numbers and IDs.</p>
               </div>
-              <button
-                type="button"
-                onClick={onTrySampleFamily}
-                className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/20 cursor-pointer"
-              >
-                <Sparkles className="h-3 w-3" />
-                Try Sample Family
+              <button type="button" onClick={onTrySampleFamily} className="cursor-pointer text-xs font-medium text-emerald-300 hover:underline">
+                See an example
               </button>
             </div>
 
             {/* Messages Area */}
-            <div className="flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-5">
+            <div ref={scrollEndRef} role="log" aria-label="Financial conversation" className="relative flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-5">
               {chatMessages.map((msg, idx) => {
                 const isBot = msg.role === 'bot';
                 const isLatestBot =
@@ -319,50 +217,20 @@ export default function GuidedChatIntake({
                 return (
                   <div
                     key={msg.id}
-                    className={`flex flex-col ${isBot ? 'items-start' : 'items-end'}`}
+                    className={`flex flex-col break-words [overflow-wrap:anywhere] ${isBot ? 'items-start' : 'items-end'}`}
                   >
                     <div
                       className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed sm:max-w-[82%] ${
                         isBot
-                          ? 'border border-white/10 bg-black/75 text-zinc-100'
-                          : 'bg-emerald-500 font-medium text-black'
+                          ? 'bg-[#1b211f] text-zinc-100'
+                          : 'bg-[#b9ead3] font-medium text-[#0a3021]'
                       }`}
                     >
                       {msg.text}
                     </div>
 
-                    {/* Personalized Action Plan generated by the bot */}
-                    {isBot && Array.isArray(msg.planSteps) && msg.planSteps.length > 0 && (
-                      <div className="mt-2.5 w-full max-w-[95%] space-y-2 rounded-2xl border border-white/12 bg-black/75 p-3.5">
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
-                            Your Personalized Plan
-                          </span>
-                          <span className="font-mono text-[10px] text-zinc-500">
-                            {msg.planSteps.length} steps
-                          </span>
-                        </div>
-                        <div className="space-y-1.5">
-                          {msg.planSteps.map((step) => (
-                            <div
-                              key={step.priority}
-                              className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-white">
-                                  #{step.priority} {step.title}
-                                </span>
-                                <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
-                                  {step.tag}
-                                </span>
-                              </div>
-                              <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-400">
-                                {step.detail}
-                              </p>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
+                    {isLatestBot && chatState.stage === 'optimize' && (
+                      <MonthlyReview profile={profile} compare={/scheme|invest|deposit|ppf|nsc|where.*put/i.test(chatMessages[idx-1]?.text || '') || ['Five years','Retirement'].includes(profile.goal)} />
                     )}
 
                     {/* Quick-reply chips (only active on latest bot message for zero clutter) */}
@@ -480,21 +348,6 @@ export default function GuidedChatIntake({
                   </div>
                 );
               })}
-              {isAiReplying && (
-                <div className="flex justify-start">
-                  <div className="rounded-2xl border border-white/10 bg-black/75 px-4 py-3 text-sm text-zinc-400">
-                    Thinking…
-                  </div>
-                </div>
-              )}
-              {isAiReplying && (
-                <div className="flex items-start">
-                  <div className="rounded-2xl border border-white/10 bg-black/75 px-4 py-2.5 font-mono text-xs text-emerald-300">
-                    Building your reply & plan...
-                  </div>
-                </div>
-              )}
-              <div ref={scrollEndRef} />
             </div>
 
             {/* Composer */}
@@ -507,12 +360,13 @@ export default function GuidedChatIntake({
                 type="text"
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
-                placeholder='Type e.g. "35k salary, 15k bills, 5k lifestyle" or "Home loan 40L at 8.6% 15 yrs"'
-                className="flex-1 rounded-full border border-white/15 bg-[#0d0d10] px-4 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
+                aria-label="Your reply" maxLength={1500}
+                placeholder={chatState.stage === 'optimize' ? 'Ask about spending or savings…' : 'Write a reply…'}
+                className="min-w-0 flex-1 rounded-full border border-white/15 bg-[#0d0d10] px-4 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
               />
               <button
                 type="submit"
-                disabled={!inputValue.trim() || isAiReplying}
+                disabled={!inputValue.trim()}
                 className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-black transition hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
                 aria-label="Send message"
               >

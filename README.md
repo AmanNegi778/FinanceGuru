@@ -1,66 +1,47 @@
-# RupeeGuard
+# FinanceGuru
 
-**Every clause. Every leak. One view.**
+<img src="public/financeguru.svg" width="64" alt="FinanceGuru logo">
 
-RupeeGuard is a privacy-first, client-side personal finance helper and fine-print shield built for Indian middle-class and upper-middle-class households. It helps families enter their finances in one guided flow, spot money leaks, audit loan agreements and health policies against public RBI/IRDAI rules, simulate prepayments, and generate ready-to-send bank emails.
+**Earn the same. Keep more.**
 
----
+FinanceGuru helps Indian households review their monthly cash flow, compare the cost of debt with saving or investing, and check a chosen plan against the next statement.
 
-## Key Features
+## Try it locally
 
-1. **Guided Intake + Live Editable Snapshot (`src/components/GuidedChatIntake.jsx`, `src/components/ProfileSnapshotCard.jsx`)**
-   - Split-screen **Guided AI Helper** + **Live Profile Snapshot Card** (plus an **Edit as form** mode in `src/components/ProfileForm.jsx`).
-   - Deterministic Indian number & phrase parser (`src/utils/chatParser.js`, `src/utils/chatFlow.js`) supporting `k`, `L`, `lakh`, `lac`, `cr`, rates, tenures, and inline edits, paired with a free ready-to-use AI helper (`src/utils/aiHelper.js`) that generates a personalized action plan.
-   - Auto-estimated marginal tax slab (`src/utils/taxEstimator.js`) with manual override and New vs. Old Regime toggle.
-   - Optional bank statement `.csv` import (`date, description, debit, credit`) and `localStorage` persistence.
+Use Node.js 22.18 or newer and npm.
 
-2. **Money Snapshot & Cashflow (`src/components/CashflowSection.jsx`)**
-   - Live monthly KPIs (`Monthly Take-Home`, `Total Bills & EMIs`, `Monthly Surplus`, `Active Debt vs. Cash`).
-   - Recharts bar and donut visualizations plus a unified Loans & Credit Cards tracker.
-
-3. **Next-Rupee Rescue (`src/components/NextRupeeRescue.jsx`)**
-   - Compares post-tax asset yields (`Savings`, `FD`, `Bonds`) against debt costs (including `42% APR + 18% GST` credit card interest).
-   - Evaluates Home Loan Overdraft ("Bank Twin") savings and Income-tax Act, 2025 (Section 129) regime rules.
-   - Ranked `#1` to `#4` surplus allocation plan with expandable step-by-step math.
-
-4. **Lender Watchdog (`src/components/LenderWatchdog.jsx`)**
-   - Classifies lenders (`Public Sector Bank`, `Private Bank`, `NBFC`, `Housing Finance Company`) and routes grievances to **RB-IOS, 2026** (`cms.rbi.org.in` / `14448`) or **NHB GRIDS** (`grids.nhbonline.org.in` for HFCs), with a 30-day / 90-day timeline tracker.
-
-5. **Fine-Print Trap Auditor (`src/components/DocumentAuditor.jsx`)**
-   - Side-by-side **Key Facts Statement (KFS)** vs. **Sanction Letter / Agreement** diff checking undisclosed fees (`RBI/2024-25/18`), forced bundled insurance, prepayment penalties (`RBI/2025-26/64`), and silent tenure creep.
-   - **Health Insurance Policy** check for PED waiting period (`> 36 months`), room-rent proportionate deductions, 30-day free-look window, and cashless SLA norms.
-
-6. **Prepayment Leverage Simulator (`src/components/PrepaymentSimulator.jsx`)**
-   - Interactive sliders for extra monthly principal and annual lump-sum prepayments comparing **"Reduce Tenure"** vs. **"Reduce EMI"** with live Recharts area curves.
-
-7. **Profile-Filtered Alerts & Ready Bank Emails (`src/components/UpdatesAndActions.jsx`)**
-   - Filters regulatory updates to your exact profile, includes a browser Web Speech **"Listen (Audio)"** summary, and generates 1-click copyable bank emails and downloadable `.txt` summaries.
-
----
-
-## Tech Stack
-
-- **Frontend:** React 19, Vite 8, Tailwind CSS v4
-- **Charts & Icons:** Recharts, Lucide React
-- **Architecture:** 100% client-side deterministic math (`src/utils/financeEngine.js`, `src/utils/financeMath.js`) with offline Demo Mode (`src/data/mockData.js`)
-
----
-
-## Getting Started
-
-```bash
-# Install dependencies
-npm install
-
-# Start development server
+```sh
+npm ci
 npm run dev
-
-# Build for production
-npm run build
 ```
 
----
+Open the local URL printed by Vite. Choose **Explore a sample report** for a temporary demo or **Start Profile** to enter your own figures. The guided review works without an API key.
 
-## Disclaimer
+Try entering “I earn 85k, spend 25k and have a 30 lakh home loan” followed by “SBI 8.5% for 15 years”.
 
-Educational arithmetic & public-rule literacy tool only — not SEBI-registered investment advice.
+## What you can do
+
+- **Overview and opportunities** show take-home pay, spending, EMIs and the reserve for annual premiums. A bank CSV with `date,description,debit,credit` columns helps identify repeated charges.
+- **Loans** shows how extra principal changes interest and the payoff date. Compare a lender’s written quote after fees and download a rate review request.
+- **Grow money** compares cash, investing and prepayment over the same period and monthly budget. Government savings rates include a dated fallback.
+- **Benefits and protection** screen for selected programmes and model an income loss, an emergency expense or a floating-rate increase.
+- **Documents and tools** include loan and insurance text checks, lender information and a prepayment simulator. Scanned PDFs may require manually pasted text.
+- **My actions** tracks plans and checks the next closing principal against a typed balance or a one-row CSV with a `closing_principal` column.
+
+## Data and assumptions
+
+The guided conversation and calculations run locally. Profiles, answers and actions persist in browser storage until reset. Avoid entering account numbers or other sensitive identifiers. See [chat and savings data](AI_CHAT.md) for details.
+
+Interest projections assume a constant rate and extra payments applied to principal. A matching statement balance checks one payment. Future savings and investment returns remain estimates. Confirm current rates, fees and eligibility with the provider.
+
+## Testing and production
+
+```sh
+npm test
+npm run build
+npm start
+```
+
+The Node server serves the built app and the savings rate endpoint on port 8787 by default. Keep local credentials in an untracked `.env` file.
+
+FinanceGuru is an educational tool. It does not provide personalised investment advice.

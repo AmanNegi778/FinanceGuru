@@ -1,18 +1,9 @@
-# OpenAI chat setup
+# Budget conversation
 
-The app keeps its existing local financial parser for structured profile edits. When the user enables **AI chat**, ordinary conversation in the completed profile chat goes through the server-side OpenAI Responses API. The browser never receives the API key.
+Start Profile opens a local, rule-based conversation. It accepts introductory messages, monthly amounts, Indian number units and labelled edits. The profile and chat persist in browser storage. Reset profile clears the recorded entries. No API key is needed. The optional legacy server endpoint /api/chat is unused by this UI.
 
-## Run locally
+The review reserves one twelfth of active annual premiums. Leave premiums and EMIs out of bills. The balance is before revolving card repayments. Spending reductions and the three-month reserve are examples. A combined spending figure is used in full for the reserve until the user supplies a breakdown.
 
-1. Copy `.env.example` to `.env`.
-2. Replace `your_api_key_here` with an OpenAI API key.
-3. Run `npm run dev` and open the Vite URL shown in the terminal.
-4. Turn on **AI chat** in the chat header. The toggle explains that chat messages and the financial profile are sent to OpenAI.
+Run npm run dev, or npm run build followed by npm start. GET /api/savings-rates reads only the public National Savings Institute table and caches results for an hour. The request contains no financial information. If the table is unavailable or its format changes, the browser shows the dated snapshot and flags it outside its quarter. The comparison covers four selected schemes. New products require manual review.
 
-AI requests use `gpt-6-luna` by default. Set `OPENAI_MODEL` in `.env` to choose another model available to your API account. API usage is billed separately by OpenAI.
-
-## Production
-
-Run `npm run build`, then start the app with `npm start`. The Node server serves the built frontend and `/api/chat` from the same origin. Configure `OPENAI_API_KEY` and optionally `OPENAI_MODEL`, `PORT`, and `HOST` in the hosting environment. Keep `.env` private; it is excluded from Git.
-
-The server stores no AI conversation history. It sends up to the last 12 chat turns and the current profile to OpenAI for each request, with `store: false` on the Responses API request. The app still saves its chat history and profile in browser local storage as before.
+Run node --test to check conversation paths and rate handling.

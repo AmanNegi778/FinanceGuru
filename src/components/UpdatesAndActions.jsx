@@ -134,7 +134,7 @@ export default function UpdatesAndActions({
 
   const handleDownloadSummary = () => {
     const lines = [
-      'RUPEEGUARD: PRIVATE FAMILY FINANCIAL SUMMARY',
+      'FinanceGuru: PRIVATE FAMILY FINANCIAL SUMMARY',
       '============================================',
       `Household: ${profile.householdName}`,
       `Monthly Take Home: ${formatINR(snapshot.takeHomeIncome)}`,
@@ -159,7 +159,7 @@ export default function UpdatesAndActions({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'rupeeguard-action-pack.txt';
+    a.download = 'financeguru-action-pack.txt';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

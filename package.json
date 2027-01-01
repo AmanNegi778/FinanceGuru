@@ -1,9 +1,10 @@
 {
-  "name": "rupeeguard",
+  "name": "financeguru",
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
     "dev": "node dev.mjs",
+    "test": "node --test",
     "build": "vite build",
     "preview": "vite preview",
     "start": "node server.mjs"

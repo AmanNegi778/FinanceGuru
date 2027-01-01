@@ -42,7 +42,7 @@ export default function LenderWatchdog({ loans, lenderProfiles, onAddDemoHfc }) 
               Who Handles My Loan?
             </h2>
             <p className="mt-1.5 max-w-2xl text-sm text-slate-600">
-              Wrong portal means a rejected complaint. RupeeGuard classifies each lender (Bank vs. NBFC vs. HFC) and routes escalations to RB-IOS, 2026 or NHB GRIDS automatically.
+              Wrong portal means a rejected complaint. FinanceGuru classifies each lender (Bank vs. NBFC vs. HFC) and routes escalations to RB-IOS, 2026 or NHB GRIDS automatically.
             </p>
           </div>
 

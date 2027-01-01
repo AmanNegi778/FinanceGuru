@@ -236,7 +236,7 @@ export default function AnimatedCardStack() {
     <div
       ref={containerRef}
       className="relative flex h-[460px] w-full items-center justify-center overflow-hidden sm:h-[560px] lg:h-[620px] select-none"
-      aria-label="Animated RupeeGuard feature cards"
+      aria-label="Animated FinanceGuru feature cards"
     >
       {/* Subtle radial glow behind card stack */}
       <div
@@ -283,7 +283,7 @@ export default function AnimatedCardStack() {
                             {card.tag}
                           </span>
                           <span className="text-sm font-extrabold tracking-tight text-white/95 sm:text-base">
-                            RupeeGuard
+                            FinanceGuru
                           </span>
                         </div>
 

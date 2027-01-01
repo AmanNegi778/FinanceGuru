@@ -152,6 +152,7 @@ export default function ProfileForm({ profile, setProfile, onDone, onClearAll })
         return {
           ...prev,
           takeHomeIncome: nextIncome,
+          recurring: res.recurring,
           householdBills: res.monthlyHousehold > 0 ? res.monthlyHousehold : prev.householdBills,
           diningSubscriptions: res.monthlyDining > 0 ? res.monthlyDining : prev.diningSubscriptions,
           taxSlab:
@@ -174,7 +175,7 @@ export default function ProfileForm({ profile, setProfile, onDone, onClearAll })
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'rupeeguard-sample-bank-statement.csv';
+    a.download = 'financeguru-sample-bank-statement.csv';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -656,7 +657,7 @@ export default function ProfileForm({ profile, setProfile, onDone, onClearAll })
               onClick={onDone}
               className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-5 py-2 text-xs font-semibold text-black hover:bg-emerald-400 cursor-pointer"
             >
-              <span>Unlock Full Report</span>
+              <span>View my report</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
