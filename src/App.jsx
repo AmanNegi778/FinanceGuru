@@ -17,7 +17,7 @@ import PrepaymentSimulator from './components/PrepaymentSimulator';
 import UpdatesAndActions from './components/UpdatesAndActions';
 
 const STORAGE_KEY = 'rupeeguard_intake_v1';
-const VALID_VIEWS = new Set(['home','form','overview','opportunities','loans','grow','benefits','protection','tools','actions', ...STEP_LINKS.map((s) => s.id)]);
+const VALID_VIEWS = new Set(['home','form','overview','opportunities','loans','cards','grow','benefits','protection','tools','actions', ...STEP_LINKS.map((s) => s.id)]);
 
 function clone(obj) {
   return JSON.parse(JSON.stringify(obj));

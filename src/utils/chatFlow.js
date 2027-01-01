@@ -83,7 +83,7 @@ export function processChatTurn({ text, profile, chatState, profileCompleted = f
 
   if (state.stage === 'income_spend') {
     if (/\b(annual|yearly|per year|lpa|ctc|per annum)\b/i.test(text))
-      return reply('A yearly package can include bonuses and deductions. What is your usual monthly take-home amount?');
+      return reply('A yearly package can include bonuses and deductions. What is your usual monthly take home amount?');
     if (/\b(no loans?|debt.free|no debt)\b/i.test(text) && !/\bbut\b/i.test(text)) state.noDebt = true;
     if (/^(?:i have )?(?:no income|zero income|no salary|0)$/i.test(text) && !p.takeHomeIncome && !state.zeroIncome)
       state.zeroIncome = true;
@@ -158,7 +158,7 @@ export function processChatTurn({ text, profile, chatState, profileCompleted = f
     if (/cut back|waste|leak|overspend|cut down|reduce spending/i.test(text))
       return reply(review.spending, followUps);
     if (/how much.*(earn|income|salary|make)/i.test(text))
-      return reply('Your take-home pay is ' + formatINR(p.takeHomeIncome) + ' per month, or ' + formatINR(12 * p.takeHomeIncome) + ' over twelve similar months.', followUps);
+      return reply('Your take home pay is ' + formatINR(p.takeHomeIncome) + ' per month, or ' + formatINR(12 * p.takeHomeIncome) + ' over twelve similar months.', followUps);
     if (/^(how|what|should|can|where|why)\b|plan|prepay|report|summary|\?$/i.test(text))
       return reply(`Your monthly balance before card repayments is ${formatINR(review.left)}. ${review.action}`, followUps);
     if (!parsed.loanType && !parsed.addAnotherLoan && !parsed.isCorrection && !parsed.taxRegime &&

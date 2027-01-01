@@ -1,3 +1,4 @@
+import { cardTotals } from './cards.js';
 import { calculateEMI, computeCashflowSnapshot, simulateAmortization, formatINR as rs } from './financeEngine.js';
 import { monthlyReview } from './aiHelper.js';
 
@@ -24,9 +25,9 @@ export function matches({ age, daughter }) {
   const items = [];
   const add = (title, reason, link) => items.push({ title, reason, link });
   if (age >= 18 && age <= 50)
-    add('PMJJBY · life cover', 'Your age falls in the 18–50 entry band. Ask a participating bank or post office about enrolment, nomination, exclusions and auto-debit consent.', 'https://jansuraksha.gov.in/Files/PMJJBY/English/Rules.pdf');
+    add('PMJJBY · life cover', 'Your age falls in the 18 to 50 entry band. Ask a participating bank or post office about enrolment, nomination, exclusions and automatic debit consent.', 'https://jansuraksha.gov.in/Files/PMJJBY/English/Rules.pdf');
   if (age >= 18 && age <= 70)
-    add('PMSBY · accident cover', 'Your age falls in the 18–70 band. Check existing cover and participating account status before authorising an annual debit.', 'https://jansuraksha.gov.in/Files/PMSBY/ENGLISH/Rules.pdf');
+    add('PMSBY · accident cover', 'Your age falls in the 18 to 70 band. Check existing cover and participating account status before authorising an annual debit.', 'https://jansuraksha.gov.in/Files/PMSBY/ENGLISH/Rules.pdf');
   if (age >= 60)
     add('Senior Citizens’ Savings Scheme', 'You meet the usual age threshold of 60. Check deposit limits and early closure terms with the accounts office.', 'https://www.nsiindia.gov.in/InternalPage.aspx?Id_Pk=168');
   if (daughter)
@@ -43,10 +44,10 @@ export function analyse(p) {
   const ideas = [];
   const add = (id, title, detail, impact, page, extra = {}) =>
     ideas.push({ id, title, detail, impact, page, ...extra });
-  if (review.left < 0) add('shortfall','Close the monthly shortfall','Review non-essential charges before taking on another commitment.',rs(-review.left) + ' / month','protection');
+  if (review.left < 0) add('shortfall','Close the monthly shortfall','Review optional charges before taking on another commitment.',rs(-review.left) + ' / month','protection');
   if (s.cardRevolving) {
-    const cost = s.cardRevolving * p.creditCard.monthlyRatePercent / 100;
-    add('card','Check the revolving card balance',`${rs(s.cardRevolving)} carried for one month at ${p.creditCard.monthlyRatePercent}% could cost this much before taxes and fees. Confirm the rate and minimum due on your statement.`,rs(cost) + ' interest / month','grow');
+    const cost = s.cardRevolving * cardTotals(p).monthlyRatePercent / 100;
+    add('card','Check the revolving card balance',`${rs(s.cardRevolving)} carried for one month at ${cardTotals(p).monthlyRatePercent}% could cost this much before taxes and fees. Confirm the rate and minimum due on your statement.`,rs(cost) + ' interest / month','cards');
   }
   if (p.cashUnknown || gap) add('cash','Check your emergency reserve',p.cashUnknown ? 'Enter accessible cash to estimate your runway.' : 'Illustrative gap to three months of bills, premiums and EMIs. Include essential card charges separately.',p.cashUnknown ? 'Cash unknown' : rs(gap) + ' gap','protection');
   for (const [i,r] of (p.recurring || []).entries()) {
@@ -60,15 +61,15 @@ export function analyse(p) {
   }
   const loans = s.enrichedLoans.filter(l => l.principal > 0 && l.totalMonths > 0);
   for (const l of [...loans].sort((a,b) => b.annualRatePercent - a.annualRatePercent)) {
-    const amount = Math.min(2000,available);
+    const amount = Math.min(2000,Math.max(0,available-cardTotals(p).minimum));
     const calc = loanCase(l,amount);
     if (amount && calc.saved > 0)
-      add('loan-' + l.id,`Pay extra on your ${l.type.toLowerCase()} loan`,`${rs(amount)} more each month could shorten repayment by ${calc.earlier} months at ${l.annualRatePercent}%. Confirm that extra payments reduce principal. Check higher-cost debt and reserves first.`,rs(calc.saved) + ' lifetime interest','loans',{ loanId:l.id, amount });
+      add('loan-' + l.id,`Pay extra on your ${l.type.toLowerCase()} loan`,`${rs(amount)} more each month could shorten repayment by ${calc.earlier} months at ${l.annualRatePercent}%. Confirm that extra payments reduce principal. Check more expensive debt and reserves first.`,rs(calc.saved) + ' lifetime interest','loans',{ loanId:l.id, amount });
     add('quote-' + l.id,`Request a rate review · ${l.lender}`,`Compare a written offer with the current ${l.annualRatePercent}% rate on your ${l.type.toLowerCase()} loan, including conversion and transfer fees.`,'Quote needed','loans',{ loanId:l.id });
   }
   const benefits = matches(p);
   if (benefits.length) add('benefit','Check government benefits','Confirm account, age and documentary requirements before applying.',benefits.length + ' possible matches','benefits');
-  if (available) add('compare','Compare uses for your surplus','See the trade-off between ready cash, reducing debt and saving for a goal.',rs(available) + ' before card dues','grow');
+  if (available) add('compare','Compare uses for your surplus','See the balance between ready cash, reducing debt and saving for a goal.',rs(available) + ' before card dues','grow');
   if (!benefits.length) add('screen','Find potential benefits','Screen by age and family details or search government programmes by state.','Check criteria','benefits');
   return { ...s, ...review, essential, gap, available, loans, ideas, benefits };
 }

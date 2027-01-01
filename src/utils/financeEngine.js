@@ -1,3 +1,4 @@
+import { cardTotals } from './cards.js';
 import {
   LENDER_DIRECTORY,
   ESCALATION_PORTALS,
@@ -261,9 +262,9 @@ export function computeCashflowSnapshot(profile) {
   const takeHomeIncome = Math.max(0, safeNum(profile?.takeHomeIncome, 0));
   const householdBills = Math.max(0, safeNum(profile?.householdBills, 0));
   const diningSubscriptions = Math.max(0, safeNum(profile?.diningSubscriptions, 0));
-  const cardMonthlySpend = Math.max(0, safeNum(profile?.creditCard?.monthlySpend, 0));
-  const cardRevolving = Math.max(0, safeNum(profile?.creditCard?.revolvingBalance, 0));
-  const cardMonthlyRate = Math.max(0, safeNum(profile?.creditCard?.monthlyRatePercent, 3.5));
+  const cardMonthlySpend = Math.max(0, safeNum(cardTotals(profile).monthlySpend, 0));
+  const cardRevolving = Math.max(0, safeNum(cardTotals(profile).revolvingBalance, 0));
+  const cardMonthlyRate = Math.max(0, safeNum(cardTotals(profile).monthlyRatePercent, 3.5));
 
   const loans = Array.isArray(profile?.loans) ? profile.loans : [];
   const enrichedLoans = loans.map((loan) => {
@@ -353,7 +354,7 @@ export function computeCashflowSnapshot(profile) {
     allLiabilities.push({
       id: 'credit-card-revolving',
       name: 'Credit Card',
-      lender: profile?.creditCard?.issuer || 'Revolving Card Balance',
+      lender: cardTotals(profile).issuer || 'Revolving Card Balance',
       rateLabel: `${apr.toFixed(1)}% APR (+18% GST = ${annualWithGst.toFixed(2)}%)`,
       annualRatePercent: annualWithGst,
       monthlyEmi: Math.round(cardRevolving * 0.05), // illustrative 5% min due
@@ -409,8 +410,8 @@ export function computeNextRupeeRescue(profile, snapshot) {
   const bondAmount = Math.max(0, safeNum(profile?.assets?.bondAmount, 0));
   const bondRate = Math.max(0, safeNum(profile?.assets?.bondRatePercent, 7.25));
 
-  const cardRevolving = Math.max(0, safeNum(profile?.creditCard?.revolvingBalance, 0));
-  const cardMonthlyRate = Math.max(0, safeNum(profile?.creditCard?.monthlyRatePercent, 3.5));
+  const cardRevolving = Math.max(0, safeNum(cardTotals(profile).revolvingBalance, 0));
+  const cardMonthlyRate = Math.max(0, safeNum(cardTotals(profile).monthlyRatePercent, 3.5));
   const cardAprPercent = cardMonthlyRate * 12;
   const cardEffectiveCostPercent = cardAprPercent * 1.18; // + 18% GST on interest
 
@@ -1359,7 +1360,7 @@ export function evaluateRegulatoryUpdates(profile, lenderProfiles = []) {
           : 'Muted: koi self-occupied home ya education loan nahi hai.';
         break;
       case 'has_lender':
-        matched = hasAnyLoan || safeNum(profile?.creditCard?.revolvingBalance) > 0;
+        matched = hasAnyLoan || safeNum(cardTotals(profile).revolvingBalance) > 0;
         if (matched && hasHfc && hasBankOrNbfc) {
           reasonEn = 'Split routing active: Banks/NBFCs → RB-IOS 2026; HFC → NHB GRIDS.';
           reasonHi = 'Split routing: Bank/NBFC → RB-IOS 2026; HFC → NHB GRIDS.';

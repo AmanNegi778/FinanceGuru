@@ -1,18 +1,20 @@
+import {Budget,Plan,LoanEditor,LowerEmi,Cards,Investing} from './Report';
+import {cardTotals} from '../utils/cards';
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, ArrowUpRight, ArrowLeft, Check, LockKeyhole, Download, Plus, Menu, X } from 'lucide-react';
 import { formatINR as rs } from '../utils/financeEngine';
 import { analyse, comparePaths, loanCase, statementBalance, stress, verify } from '../utils/opportunities';
 import { published, quarter, rateSource } from '../utils/aiHelper';
-import { processChatTurn, CHAT_STAGES } from '../utils/chatFlow';
+import { planTurn, promptFor } from '../utils/assistant.js';
+import { CHAT_STAGES } from '../utils/chatFlow';
 import './desk.css';
 
-const pages = { overview:'Overview', opportunities:'Opportunities', loans:'Loans', grow:'Grow money', benefits:'Benefits', protection:'Protection', tools:'Documents & tools', actions:'My actions' };
+const pages = { overview:'Overview', opportunities:'Opportunities', loans:'Loans', cards:'Cards', grow:'Grow money', benefits:'Benefits', protection:'Protection', tools:'Documents & tools', actions:'My actions' };
 const pad = n => String(n).padStart(2,'0');
 const date = months => {
   const now = new Date();
   return new Date(now.getFullYear(), now.getMonth()+months, 1).toLocaleString('en-IN',{month:'short',year:'numeric'});
 };
-const rateLink = 'https://sbi.co.in/documents/53471/263971/SBI%2B-%2BCPCR%2BBooklet%2B%28English%29_14.07.2025.pdf/0c820ebc-05f1-55e8-b065-1050d5b25936?t=1753164317645#page=12';
 
 function Seal() {
   return <svg viewBox="0 0 400 400" aria-hidden="true" className="rg-seal">
@@ -51,58 +53,126 @@ function About({ p, update }) {
 }
 
 function Conversation({ p, update, state, messages, respond, go, reset, completed }) {
-  const [draft, setDraft] = useState('');
-  const last = messages.at(-1);
-  const intro = messages.length === 1;
-  const ready = state.stage === 'optimize';
-  const send = text => {
-    if (!text.trim()) return;
-    const result = processChatTurn({text:text.trim(),profile:p,chatState:state,profileCompleted:completed});
-    respond(text, result);
-    if (ready && /compare schemes|where.*invest/i.test(text)) go('grow');
-    setDraft('');
+  const [draft,setDraft]=useState('');
+  const [available,setAvailable]=useState(null);
+  const [enabled,setEnabled]=useState(true);
+  const [pending,setPending]=useState('');
+  const [notice,setNotice]=useState('');
+  const transcript=React.useRef(null);
+  const request=React.useRef(null);
+  const input=React.useRef(null);
+  const ready=state.stage==='optimize';
+  const active=available && enabled;
+  const last=messages.at(-1);
+  const prompt=[...messages].reverse().find(m=>m.role==='bot' && !m.aside);
+  useEffect(()=>{
+    const check=new AbortController();
+    fetch('/api/local-chat',{signal:check.signal}).then(r=>r.json())
+      .then(data=>setAvailable(data.available===true)).catch(()=>setAvailable(false));
+    return ()=>{check.abort(); request.current?.abort();};
+  },[]);
+  useEffect(()=>{
+    const el=transcript.current;
+    if(el) el.scrollTop=el.scrollHeight;
+  },[messages,pending]);
+  const send=async(raw,quick=false)=>{
+    const text=raw.trim();
+    if(!text || request.current) return;
+    setDraft(''); setNotice('');
+    const result=planTurn({text,profile:p,chatState:state,profileCompleted:completed,messages,quick});
+    const bot=result.botMessage;
+    if(active && bot.aside && !bot.calculated && !quick){
+      const controller=new AbortController();
+      request.current=controller;
+      setPending(text);
+      try{
+        const res=await fetch('/api/local-chat',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({messages:promptFor(messages,text,result)}),
+          signal:AbortSignal.any([controller.signal,AbortSignal.timeout(90000)])});
+        if(!res.ok) throw Error();
+        const data=await res.json();
+        if(!data.reply?.trim()) throw Error();
+        bot.text=data.reply.replace(/^\s*[-*]\s+/gm,'• ').replace(/\s*[—–]\s*|\s+-\s+/g,', ').replace(/([a-z])-(?=[a-z])/gi,'$1 ').replace(/\*\*/g,'');
+        bot.ai=true;
+      } catch {
+        if(controller.signal.aborted) return;
+        setNotice('The local model could not reply. Showing a guided answer instead.');
+      } finally {
+        request.current=null;
+        setPending('');
+      }
+      if(controller.signal.aborted) return;
+    }
+    respond(text,result);
+    input.current?.focus({preventScroll:true});
   };
-  return <section className="rg-intake" key="intake">
+  const stop=()=>{request.current?.abort();setDraft(pending);};
+  return <section className="rg-intake">
     <div className="rg-side"><div className="rg-kicker">Personal review</div>
       <div className="rg-index">{CHAT_STAGES.map(({id,label},i)=><div key={id} className={id===state.stage?'here':''}>{pad(i+1)}　{label}</div>)}</div>
       <button onClick={()=>go('form')}>Enter figures manually ↗</button>
-      <button onClick={reset}>Start over</button>
+      <button onClick={()=>{stop();reset();}}>Start over</button>
     </div>
-    <div className="rg-question">
-      <div className="rg-kicker">{CHAT_STAGES.find(s=>s.id===state.stage)?.label}　/　{pad(1+CHAT_STAGES.findIndex(s=>s.id===state.stage))}</div>
-      {!intro && <details className="rg-transcript"><summary>Previous answers · {Math.floor(messages.length/2)}</summary>
-        {messages.slice(0,-1).map(m=><p key={m.id}><strong>{m.role==='bot'?'Guide':'You'}</strong>　{m.text}</p>)}
-      </details>}
-      {intro ? <><h1>Let’s talk about<br/><em>your money.</em></h1><p>What comes in each month after tax, and where does it go? Start with a few words or give me the whole picture.</p></> :
-        <h2 aria-live="polite">{last.text}</h2>}
-      {ready && <div className="rg-paper"><About p={p} update={update}/><button className="rg-primary" onClick={()=>go('overview')}>View my report <ArrowRight/></button></div>}
+    <div className="rg-question fg-chat">
+      <div className="fg-title">
+        <img src="/financeguru.svg" width="48" height="48" alt=""/>
+        <div><h3>Ask FinanceGuru</h3><small>{active?'Free AI on this computer':available===null?'Checking local AI…':'Guided chat'}</small></div>
+        {available && <label><input type="checkbox" disabled={!!pending} checked={enabled} onChange={e=>setEnabled(e.target.checked)}/> Local AI</label>}
+      </div>
+      {available===false && <details><summary>Enable free AI chat</summary><small>On the computer running FinanceGuru, run <code>npm run setup:ai</code> and refresh this page. The model downloads once (about 795 MB). Guided chat works while you wait.</small></details>}
+      <div ref={transcript} className="fg-messages" role="log" aria-label="Conversation">
+        {messages.map((m,i)=><div key={m.id+'-'+i} className={m.role==='user'?'fg-you':'fg-guru'}>
+          <small>{m.role==='user'?'You':m.ai?'FinanceGuru · local AI':m.calculated?'FinanceGuru · calculated':'FinanceGuru'}</small>
+          <p>{m.id==='msg-welcome'?'Hi, I’m FinanceGuru. What’s on your mind? You can ask a question, or tell me what comes in each month and where it goes.':m.text}</p>
+        </div>)}
+        {pending && <><div className="fg-you"><small>You</small><p>{pending}</p></div><small role="status">FinanceGuru is thinking…</small></>}
+      </div>
+      {notice && <small role="status">{notice}</small>}
+      {last.aside && !ready && prompt && <details><summary>Resume my profile</summary><p>{prompt.text}</p></details>}
       <form onSubmit={e=>{e.preventDefault();send(draft)}}>
-        <textarea aria-label="Your reply" value={draft} maxLength={1500} rows={3}
-          placeholder={intro?'I’m Aman. I earn 85k, spend 25k and have a 30 lakh home loan…':ready?'Update a figure or ask about your plan…':'Type your reply…'}
+        <textarea ref={input} aria-label="Your reply" value={draft} maxLength={1500} rows={2} disabled={!!pending}
+          placeholder="Ask about money, or tell me about your month…"
           onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send(draft);}}}/>
-        <div><small>₹ 　35k, 1.5L or 50,000</small><button className="rg-primary" disabled={!draft.trim()}>Continue <ArrowRight size={18}/></button></div>
+        <div><small>₹ 35k, 1.5L or 50,000</small>{pending?<button type="button" onClick={stop}>Stop</button>:<button className="rg-primary" disabled={!draft.trim()}>Send <ArrowRight size={18}/></button>}</div>
       </form>
-      <div className="rg-choices">{!intro && last.chips?.map(c=><button key={c} onClick={()=>send(c)}>{c}</button>)}</div>
-      <small><LockKeyhole size={14}/> Saved in this browser. Leave out account numbers and IDs.</small>
-      {!intro && <details><summary>Check recorded figures</summary>
-        <Rows items={[['Income',rs(p.takeHomeIncome)],['Spending',rs(p.householdBills+p.diningSubscriptions)],['Loans',p.loans.length],['Card balance',rs(p.creditCard.revolvingBalance)]]}/>
+      <div className="rg-choices">
+        {messages.length===1 ? ['Start profile','What is an EMI?','How do I start saving?'].map(c=><button disabled={!!pending} key={c} onClick={()=>send(c,c==='Start profile')}>{c}</button>) :
+          last.chips?.map(c=><button disabled={!!pending} key={c} onClick={()=>ready && c==='Compare schemes'?go('grow'):send(c,true)}>{c}</button>)}
+      </div>
+      <small><LockKeyhole size={14}/> Saved in this browser. Leave out account numbers and IDs. Check AI answers against your report.</small>
+      {ready && <><button className="rg-primary" onClick={()=>go('overview')}>View my report <ArrowRight/></button>
+        <details><summary>Optional details for benefits</summary><About p={p} update={update}/></details></>}
+      {messages.length>1 && <details><summary>Check recorded figures</summary>
+        <Rows items={[['Income',rs(p.takeHomeIncome)],['Spending',rs(p.householdBills+p.diningSubscriptions)],['Loans',p.loans.length],['Card balance',rs(cardTotals(p).revolvingBalance)]]}/>
         <button onClick={()=>go('form')}>Edit figures ↗</button>
       </details>}
     </div>
   </section>;
 }
 
-function Ledger({ a,p,go }) {
-  const values = [[p.combinedSpend?'Combined spending':'Essentials',a.householdBills],['EMIs',a.totalLoanEmi],['Flexible',a.diningSubscriptions],['Card purchases',a.cardMonthlySpend],['Premium reserve',a.premium],['Remaining',a.available]];
-  const colors = ['#123f34','#45816b','#b88643','#7b8994','#b3a99b','#c8de90'];
-  return <div className="rg-ledger">
-    <div className="rg-kicker">Monthly cash flow</div>
-    <Rows items={[['Take-home pay',rs(a.takeHomeIncome)]]}/>
-    <div className="rg-bar">{values.map(([k,v],i)=><span key={k} style={{flexGrow:v,background:colors[i]}} title={k+' '+rs(v)}/>)}</div>
-    <div className="rg-key">{values.map(([k,v],i)=>v>0?<div key={k}><i style={{background:colors[i]}}/>{k}<b>{rs(v)}</b></div>:null)}</div>
-    <small>Includes annual premiums divided by 12. Exclude EMIs, card purchases and these premiums from your other spending.</small>
-    <button onClick={()=>go('form')}>Review figures <ArrowRight size={16}/></button>
-  </div>;
+function DidYouKnow({ go }) {
+  const [extra,setExtra]=useState(2000);
+  const example=loanCase({principal:3000000,annualRatePercent:8.5,remainingTenureYears:15},extra);
+  return <section className="fg-story">
+    <div className="rg-kicker">Did you know?</div>
+    <h2>What could an extra {rs(extra)} a month do?</h2>
+    <p>On a ₹30 lakh home loan at 8.5% with 15 years left, a little more toward principal each month could change your payoff date.</p>
+    <div className="fg-example">
+      <div><small>Interest you could save</small><b>{rs(example.saved)}</b></div>
+      <div><small>Time you could get back</small><b>{example.earlier} months</b></div>
+      <label>Extra monthly payment · {rs(extra)}
+        <input type="range" min="500" max="10000" step="500" value={extra} onChange={e=>setExtra(+e.target.value)}/>
+      </label>
+    </div>
+    <small>Illustration only. The rate and regular EMI stay fixed. Extra payments reduce principal immediately with no fees.</small>
+    <h2>What can FinanceGuru find for you?</h2>
+    <div className="fg-topics">
+      <div><h3>Where did it go?</h3><p>See spending, EMIs and what remains after bills. Import a bank CSV to spot repeated charges.</p></div>
+      <div><h3>Pay off debt or invest?</h3><p>Compare both paths with the same monthly budget, then see what a different bank rate could change.</p></div>
+      <div><h3>Did it work?</h3><p>Save a plan and check the next statement against the balance you expected.</p></div>
+    </div>
+    <button className="rg-primary" onClick={()=>go('step-profile')}>Ask FinanceGuru <ArrowRight size={18}/></button>
+  </section>;
 }
 
 function Ideas({ list, go, track, saved, openLoan }) {
@@ -123,13 +193,15 @@ function Overview({ p,a,go,...props }) {
     <div className="rg-two">
       <div className="rg-lead"><div className="rg-kicker">{p.firstName || 'Household'}　/　{date(0)}</div>
         <h1>{a.left<0?'Monthly shortfall':'Left this month'}<br/><em>{rs(Math.abs(a.left))}</em></h1>
-        <p>Before outstanding card repayments. {a.left>0 && 'That’s '+rs(a.left*12)+' over twelve months if your budget stays the same.'}</p>
+        <p>Before outstanding card repayments. {a.left>0 && 'That’s '+rs((a.takeHomeIncome-a.totalOutflow)*12-a.annualInsurancePremium)+' over twelve months if your budget stays the same.'}</p>
         <button className="rg-primary" onClick={()=>go('opportunities')}>See {a.ideas.length} opportunities <ArrowRight size={18}/></button>
       </div>
-      <Ledger a={a} p={p} go={go}/>
+      <div className="fg-callout"><div className="rg-kicker">This month</div><Rows items={[['Take home pay',rs(a.takeHomeIncome)],['Expenses and EMIs',rs(a.totalOutflow)],['Insurance reserve',rs(a.premium)],['Card minimums entered',rs(cardTotals(p).minimum)],['After listed minimums',rs(a.left-cardTotals(p).minimum)]]}/><small>Check for missing payments before using this balance.</small></div>
     </div>
-    <div className="rg-strip">{[['Liquid assets',a.cashUnknown?'Incomplete':rs(a.totalLiquidCash)],['Outstanding debt',rs(a.totalDebt)],['Loan interest ahead',rs(a.totalLoanRemainingInterest)],['EMIs / income',a.takeHomeIncome?Math.round(a.totalLoanEmi/a.takeHomeIncome*100)+'%':'—']].map(([k,v])=><div key={k}><small>{k}</small><b>{v}</b></div>)}</div>
-    <h2>Where to start</h2>
+    <div className="rg-strip">{[['Liquid assets',p.cashUnknown?'Incomplete':rs(a.totalLiquidCash)],['Outstanding debt',rs(a.totalDebt)],['Loan interest ahead',rs(a.totalLoanRemainingInterest)],['EMIs / income',a.takeHomeIncome?Math.round(a.totalLoanEmi/a.takeHomeIncome*100)+'%':'N/A']].map(([k,v])=><div key={k}><small>{k}</small><b>{v}</b></div>)}</div>
+    <Budget p={p} a={a} go={go} update={props.update}/>
+    <Plan p={p} a={a} go={go} {...props}/>
+    <h2>Other checks for you</h2>
     <Ideas list={a.ideas.slice(0,3)} go={go} {...props}/>
     <div className="rg-links"><button onClick={()=>go('opportunities')}>All opportunities →</button><button onClick={()=>go('step-cashflow')}>Detailed cash flow ↗</button>
     <DownloadText name="monthly-review" text={['Monthly income '+rs(a.takeHomeIncome),'Balance before card payments '+rs(a.left),...a.ideas.map(x=>x.title+' · '+x.impact+'\n'+x.detail)].join('\n\n')}/></div>
@@ -139,52 +211,43 @@ function Overview({ p,a,go,...props }) {
 function Loans({ a, loan, choose, extra, setExtra, go, track, saved, update,p }) {
   const [quote,setQuote] = useState('');
   const [fee,setFee] = useState('');
-  if (!loan) return <><h2>No active loan to analyse</h2><button onClick={()=>go('form')}>Add a loan with a balance and tenure →</button></>;
+  const editor=<LoanEditor {...{loan,p,update,choose}}/>;
+  if (!loan) return editor;
   const c=loanCase(loan,extra,+quote,+fee);
   const id='loan-'+loan.id;
   const message=`Please send a written rate review for my ${loan.type.toLowerCase()} loan currently at ${loan.annualRatePercent}%. Please list the benchmark, spread, next reset, conversion charges and all applicable taxes. Can I pay ${rs(extra)} extra each month directly toward principal while keeping my regular EMI and shortening tenure? Please confirm minimums, charges and the revised schedule before making any change.`;
   return <>
     <div className="rg-choices">{a.loans.map((l,i)=><button className={loan.id===l.id?'selected':''} key={l.id} onClick={()=>choose(l.id)}>{i+1}. {l.type} · {rs(l.principal)}</button>)}</div>
+    {editor}
+    <LowerEmi {...{loan,a,extra,track,saved}}/>
     <div className="rg-two">
       <div><h2>{loan.type} loan</h2>
-        <label className="rg-field">Interest type
-          <select value={loan.rateType || 'Floating'} onChange={e=>update({loans:p.loans.map(l=>l.id===loan.id?{...l,rateType:e.target.value}:l)})}>
-            <option>Floating</option><option>Fixed</option>
-          </select>
-        </label>
-        <label className="rg-field">Lender
-          <input value={loan.lender==='Unspecified Lender'?'':loan.lender} placeholder="Enter bank or lender" onChange={e=>update({loans:p.loans.map(l=>l.id===loan.id?{...l,lender:e.target.value}:l)})}/>
-        </label>
         <Rows items={[['Outstanding',rs(loan.principal)],['Annual rate',loan.annualRatePercent+'%'],['Remaining term',c.base.months+' months'],['Estimated EMI',rs(c.base.baseEmi)],['Next EMI · interest',rs(c.interest)],['Next EMI · principal',rs(c.principal)],['Remaining interest',rs(c.base.totalInterest)],['Total still payable',rs(c.base.totalPaid)]]}/>
         <button onClick={()=>go('form')}>Edit loan details ↗</button>
       </div>
       <div className="rg-paper"><div className="rg-kicker">If you pay extra every month</div>
         <h2>{rs(c.saved)} less interest</h2>
         <Field label="Extra principal per month (₹)" value={extra} max={loan.principal} set={n=>setExtra(+n)}/>
-        <input aria-label="Extra principal" type="range" min="0" max={Math.max(20000,extra)} step="100" value={extra} onChange={e=>setExtra(+e.target.value)}/>
+        <input aria-label="Extra principal" type="range" min="0" max={Math.min(loan.principal,Math.max(20000,extra))} step="100" value={extra} onChange={e=>setExtra(+e.target.value)}/>
         <div className="rg-choices">{[0,1000,2000,5000].map(n=><button key={n} onClick={()=>setExtra(Math.min(n,loan.principal))}>{rs(n)}</button>)}</div>
         <Rows items={[['Next payment',rs(c.base.baseEmi+c.paid)],['Principal after payment',rs(c.closing)],['Payoff month',date(c.base.months)+' → '+date(c.faster.months)],['Time saved',c.earlier+' months'],['Interest after change',rs(c.faster.totalInterest)]]}/>
         <p>Extra principal lowers the balance used to calculate next month’s interest. This assumes a constant rate, no fees, and the same regular EMI.</p>
-        {extra>a.available && <p className="rg-warning">This exceeds your monthly balance.</p>}
+        {extra>Math.max(0,a.available-cardTotals(p).minimum) && <p className="rg-warning">This exceeds your balance after recorded card minimums.</p>}
         {!!a.cardRevolving && <p className="rg-warning">Allow for your card payment before committing.</p>}
-        <button className="rg-primary" disabled={!extra || extra>a.available} onClick={()=>track({id,loanId:loan.id,title:loan.type+' loan · '+rs(extra)+' extra',detail:loan.lender+' · '+rs(loan.principal)+' opening principal. Check the balance immediately after the next EMI and extra payment.',expected:c.closing,amount:extra,impact:rs(c.saved)+' projected interest reduction'})}>{saved(id)?'Replace tracked plan':'Track next payment'} <ArrowRight size={17}/></button>
+        <button className="rg-primary" disabled={!extra || extra>Math.max(0,a.available-cardTotals(p).minimum)} onClick={()=>track({id,loanId:loan.id,title:loan.type+' loan · '+rs(extra)+' extra',detail:loan.lender+' · '+rs(loan.principal)+' opening principal. Check the balance immediately after the next EMI and extra payment.',expected:c.closing,amount:extra,impact:rs(c.saved)+' projected interest reduction'})}>{saved(id)?'Replace tracked plan':'Track next payment'} <ArrowRight size={17}/></button>
       </div>
     </div>
     <h2>Would a better rate pay off?</h2>
     <p>Use a written quote from your bank or a competing lender. This comparison keeps the remaining term unchanged.</p>
     <div className="rg-fields"><Field label="Offered annual rate (%)" value={quote} set={setQuote} step={0.01} max={60}/><Field label="All switching costs (₹)" value={fee} set={setFee}/></div>
     {quote!=='' && fee!=='' && <Rows items={[['Revised EMI',rs(c.change.baseEmi)],['Net lifetime saving after fees',rs(c.net)],['Fee recovery from EMI difference',c.recovery<=c.base.months?c.recovery+' months':'Not within term']]}/>}
-    {loan.type==='Home' && <div className="rg-paper"><h3>{/sbi|state bank of india/i.test(loan.lender)?'Ask SBI about MaxGain':'Ask about a linked overdraft'}</h3>
-      <p>Ask whether a linked account could offset interest while leaving cash accessible. Compare any rate premium, fees and withdrawal limits. SBI lists MaxGain as one example. Availability for your loan needs confirmation.</p>
-      <div className="rg-links"><Link href={rateLink}>SBI product booklet</Link>
-        <Link href="https://cugrendrer.axisbank.com/loans/home-loan/super-saver-home-loans">Axis Super Saver terms</Link></div></div>}
     <details><summary>Prepare a request for {loan.lender || 'your lender'}</summary><p>{message}</p><DownloadText text={message} name="bank-request"/></details>
     <div className="rg-links"><button onClick={()=>go('step-prepay')}>Annual lump sum & EMI reduction ↗</button><button onClick={()=>go('step-lender')}>Lender support ↗</button></div>
   </>;
 }
 
-function Grow({ a, p, go, loan, choose }) {
-  const [budget,setBudget] = useState(Math.min(10000,a.available));
+function Grow({ a, p, go, loan, choose, track }) {
+  const [budget,setBudget] = useState(Math.min(10000,Math.max(0,a.available-cardTotals(p).minimum)));
   const [years,setYears] = useState(5);
   const [rate,setRate] = useState(5);
   const [rates,setRates] = useState(published);
@@ -201,12 +264,13 @@ function Grow({ a, p, go, loan, choose }) {
     <p>{a.action}</p>
     <div className="rg-fields"><Field label="Monthly amount (₹)" value={budget} set={setBudget}/><Field label="Years" value={years} min={1} max={40} set={setYears}/><Field label="Assumed annual return after tax (%)" value={rate} max={30} step={0.1} set={setRate}/></div>
     {budget>a.available && <p className="rg-warning">This is more than your remaining monthly income. Treat it as a hypothetical only.</p>}
-    {a.cardRevolving>0 && <p>Card debt is separate. Paying {rs(Math.min(a.cardRevolving,+budget))} could avoid about {rs(Math.min(a.cardRevolving,+budget)*p.creditCard.monthlyRatePercent/100)} in the next full month at {p.creditCard.monthlyRatePercent}% before tax and fees.</p>}
+    {a.cardRevolving>0 && <p>Card debt is separate. Paying {rs(Math.min(a.cardRevolving,+budget))} could avoid about {rs(Math.min(a.cardRevolving,+budget)*cardTotals(p).monthlyRatePercent/100)} in the next full month at {cardTotals(p).monthlyRatePercent}% before tax and fees.</p>}
     {loan && <div className="rg-choices">{a.loans.map(l=><button key={l.id} className={loan.id===l.id?'selected':''} onClick={()=>choose(l.id)}>{l.type} · {rs(l.principal)}</button>)}</div>}
     {years && budget!=='' && rate!=='' ? <div className="rg-table"><table><thead><tr><th>After {years} years</th><th>New assets</th><th>Loan left</th><th>Assets less loan</th></tr></thead><tbody>
       {paths.slice(0,loan?3:2).map((path,i)=><tr key={i}><td>{['Keep cash at 0%','Invest monthly','Prepay, then invest'][i]}</td><td>{rs(path.assets)}</td><td>{rs(path.debt)}</td><td>{rs(path.net)}</td></tr>)}
     </tbody></table></div> : <p>Complete the amounts to compare.</p>}
     <small>Equal monthly budgets. Only the selected loan is included. Freed EMIs follow the same saving strategy. Returns are hypothetical, rates fixed and prepayment fees excluded. Market investments can lose value.</small>
+    {years>0 && budget!=='' && rate!=='' && <Investing {...{loan,a,p,go,track}} years={+years} budget={+budget} rate={+rate}/>}
     <h2>Government savings options</h2>
     <p>{p.goal && 'Goal · '+p.goal+' / '}Annual rates · {rates.quarter} {quarter()!==rates.quarter && '· Historical rates only. Check current figures.'}</p>
     {a.schemes.map(([k,title,note])=><article className="rg-line" key={k}><div><h3>{title}</h3><p>{note}</p></div><strong>{rates[k]}%</strong></article>)}
@@ -223,7 +287,7 @@ function Protection({p,a,go,update}) {
     <div className="rg-fields">
       <Field label="Accessible cash (₹)" value={p.cashUnknown?'':p.assets.savingsCash} set={n=>update({cashUnknown:n==='',assets:{...p.assets,savingsCash:+n}})}/>
       <Field label="Income lost (%)" max={100} value={loss} set={L}/>
-      <Field label="One-time expense (₹)" value={shock} set={S}/>
+      <Field label="Emergency expense (₹)" value={shock} set={S}/>
       <Field label="Rate increase (percentage points)" value={hike} set={H} max={15} step={.25}/>
       <Field label="Months" min={1} max={120} value={months} set={M}/>
     </div>
@@ -283,7 +347,7 @@ export default function Desk({ view,go,p,update,completed,demo,startDemo,reset,r
       <button className="rg-brand" onClick={()=>go('home')}><img src="/financeguru.svg" className="rg-mark" alt=""/>FinanceGuru</button>
       {completed && <button className="rg-mobile" aria-label="Toggle menu" onClick={()=>toggle(!menu)}>{menu?<X/>:<Menu/>}</button>}
       <div className="rg-links">{demo && <span>Demo</span>}
-        {completed && <button onClick={()=>go(view==='step-profile'?'overview':'step-profile')}>{view==='step-profile'?'My report':'My profile'} ↗</button>}
+        {completed && <button onClick={()=>go(view==='step-profile'?'overview':'step-profile')}>{view==='step-profile'?'My report':'Ask FinanceGuru'} ↗</button>}
         {!completed && !home && <button onClick={()=>go('home')}>Exit</button>}
         {completed && <button onClick={reset}>{demo?'Exit demo':'Reset'}</button>}
         {!completed && home && <button onClick={()=>go('step-profile')}>Start Profile <ArrowUpRight size={15}/></button>}
@@ -294,20 +358,22 @@ export default function Desk({ view,go,p,update,completed,demo,startDemo,reset,r
       {home && <section className="rg-cover">
         <div><div className="rg-kicker">A personal finance review for India</div>
           <h1>Earn the same.<br/><em>Keep more.</em></h1>
-          <p>Find out where your money goes, how much sooner you could pay off a loan and which benefits you might be missing.</p>
+          <p>Talk to FinanceGuru about your budget. Spot repeated charges, compare loan payments and find government benefits that may fit your household.</p>
           <div className="rg-links"><button className="rg-primary" onClick={()=>go(completed?'overview':'step-profile')}>{completed?'Open my report':'Start Profile'} <ArrowRight size={19}/></button>
             {!completed && <button onClick={startDemo}>Explore a sample report ↗</button>}</div>
         </div>
         <div className="rg-print"><div className="rg-kicker">A home loan illustration</div><Seal/>
-          <div className="rg-caption"><span>₹2,000 extra each month</span><b>21 months earlier</b>
+          <div className="rg-caption"><span>₹2,000 extra each month</span><b>Save ₹3.13 lakh in interest</b><span>Finish 21 months earlier</span>
           <small>₹30 lakh at 8.5% · 15 years left<br/>Constant rate, no fees, extra paid to principal.</small></div>
         </div>
       </section>}
+      {home && <DidYouKnow go={go}/>}
       {view==='step-profile' && <Conversation {...{p,update,go,state,messages,respond,reset,completed}}/>}
       {view==='overview' && <Overview {...props}/>}
       {pages[view] && view!=='overview' && <div className="rg-heading"><div className="rg-kicker">Personal review　/　{date(0)}</div><h1>{pages[view]}</h1></div>}
       {view==='opportunities' && <><p>Work from the top down. Some choices use the same money. Compare them separately before you commit.</p><div className="rg-links"><button onClick={()=>go('form')}>Check for repeated charges with a bank CSV ↗</button></div><Ideas {...props} list={a.ideas}/></>}
       {view==='loans' && <Loans {...props} key={loan?.id}/>}
+      {view==='cards' && <Cards {...props}/>}
       {view==='grow' && <Grow {...props}/>}
       {view==='protection' && <Protection {...props}/>}
       {view==='benefits' && <>

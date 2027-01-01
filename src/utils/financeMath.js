@@ -1,3 +1,4 @@
+import { cardTotals } from './cards.js';
 /**
  * Pure deterministic financial & loan amortization math for intake, live snapshot,
  * and quick prepayment previews. Zero external dependencies or API calls.
@@ -198,9 +199,9 @@ export function computeProfileTotals(profile) {
   const monthlyIncome = Math.max(0, safeNum(profile?.takeHomeIncome, 0));
   const bills = Math.max(0, safeNum(profile?.householdBills, 0));
   const lifestyle = Math.max(0, safeNum(profile?.diningSubscriptions, 0));
-  const cardSpend = Math.max(0, safeNum(profile?.creditCard?.monthlySpend, 0));
-  const cardRevolving = Math.max(0, safeNum(profile?.creditCard?.revolvingBalance, 0));
-  const cardMonthlyRate = Math.max(0, safeNum(profile?.creditCard?.monthlyRatePercent, 3.5));
+  const cardSpend = Math.max(0, safeNum(cardTotals(profile).monthlySpend, 0));
+  const cardRevolving = Math.max(0, safeNum(cardTotals(profile).revolvingBalance, 0));
+  const cardMonthlyRate = Math.max(0, safeNum(cardTotals(profile).monthlyRatePercent, 3.5));
 
   const loans = Array.isArray(profile?.loans) ? profile.loans : [];
   const loanSummaries = loans.map((loan) => {

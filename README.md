@@ -17,12 +17,16 @@ npm run dev
 
 Open the local URL printed by Vite. Choose **Explore a sample report** for a temporary demo or **Start Profile** to enter your own figures. The guided review works without an API key.
 
+For free local AI replies, run **npm run setup:ai** once on the computer running FinanceGuru and refresh the local page. This downloads about 795 MB of Qwen model files. The Local AI switch lets you return to guided chat.
+
 Try entering “I earn 85k, spend 25k and have a 30 lakh home loan” followed by “SBI 8.5% for 15 years”.
 
 ## What you can do
 
-- **Overview and opportunities** show take-home pay, spending, EMIs and the reserve for annual premiums. A bank CSV with `date,description,debit,credit` columns helps identify repeated charges.
-- **Loans** shows how extra principal changes interest and the payoff date. Compare a lender’s written quote after fees and download a rate review request.
+- **Overview and opportunities** let you explore monthly and annual spending, adjust a savings target and save a personalised allocation. A bank CSV with `date,description,debit,credit` columns helps identify repeated charges.
+- **Loans** compares extra payments, a revised term and a target EMI. See how each changes the balance over time, compare a lender’s written quote after fees and download a rate review request.
+- **Cards** tracks multiple balances, fees and minimum payments. Adjust the monthly payment to estimate interest and time to repayment.
+- **Bank details** link to selected published guides for SBI, HDFC, ICICI and Axis. Paste a redacted statement excerpt or load a plain text file to review recognised amounts before applying them. FinanceGuru does not access private bank accounts.
 - **Grow money** compares cash, investing and prepayment over the same period and monthly budget. Government savings rates include a dated fallback.
 - **Benefits and protection** screen for selected programmes and model an income loss, an emergency expense or a floating-rate increase.
 - **Documents and tools** include loan and insurance text checks, lender information and a prepayment simulator. Scanned PDFs may require manually pasted text.

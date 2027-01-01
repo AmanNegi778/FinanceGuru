@@ -126,3 +126,31 @@
 .rg-desk footer{gap:4px}
 }
 @media(prefers-reduced-motion:reduce){.rg-main{animation:none}}
+.fg-title{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--rule);padding-bottom:18px}
+.fg-title label{margin-left:auto;font-size:13px}
+.fg-messages{max-height:clamp(220px,41dvh,510px);overflow:auto;overscroll-behavior:contain;padding:12px 8px 4px 0;scrollbar-width:thin}
+.fg-messages p{margin:3px 0 0;white-space:pre-wrap;color:var(--ink);font-size:16px;line-height:1.55}
+.fg-messages small{font-weight:600}
+.fg-you,.fg-guru{width:fit-content;max-width:91%;margin:12px 0}
+.fg-you{margin-left:auto;background:#e6ecde;padding:10px 16px;border-radius:15px 15px 3px 15px}
+.fg-chat form{margin:14px 0;padding:14px 18px}
+.fg-chat .rg-choices{margin-bottom:14px}
+.fg-chat>button{margin-top:16px}
+.fg-story{margin-top:clamp(40px,7vw,96px);border-top:1px solid var(--rule);padding-top:48px}
+.fg-example,.fg-topics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin:24px 0}
+.fg-example{padding:30px;background:#e9eee4;align-items:center;border-top:3px solid var(--ink)}
+.fg-example b{font:normal clamp(27px,3.2vw,48px) Georgia,serif}
+.fg-example input{display:block;width:100%;margin-top:14px}
+.fg-story>small{margin-bottom:52px}
+.fg-story h2{margin-top:16px}
+.fg-topics>div{padding-top:20px;border-top:1px solid var(--rule)}
+@media(max-width:720px){
+.fg-example,.fg-topics{grid-template-columns:1fr;gap:16px}
+.fg-chat .fg-title{gap:8px}
+.fg-title img{width:36px}
+.fg-title h3{font-size:20px}
+.fg-messages p{font-size:15px}
+.fg-title small{font-size:11px}
+.fg-title label{font-size:12px}
+.fg-topics p{margin-bottom:5px}
+}

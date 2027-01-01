@@ -1,9 +1,9 @@
-# Budget conversation
+# FinanceGuru chat
 
-Start Profile opens a local, rule-based conversation. It accepts introductory messages, monthly amounts, Indian number units and labelled edits. The profile and chat persist in browser storage. Reset profile clears the recorded entries. No API key is needed. The optional legacy server endpoint /api/chat is unused by this UI.
+Run `npm run setup:ai` once on the computer hosting FinanceGuru to install the local Qwen model, then refresh the app. The download is about 795 MB and is cached under node_modules/.cache/financeguru. Reinstalling dependencies with npm ci can clear this cache.
 
-The review reserves one twelfth of active annual premiums. Leave premiums and EMIs out of bills. The balance is before revolving card repayments. Spending reductions and the three-month reserve are examples. A combined spending figure is used in full for the reserve until the user supplies a breakdown.
+On localhost, the Local AI checkbox enables free conversational answers using Transformers.js on the CPU. The model uses the latest messages and selected budget figures, with no hosted generation service. Disable it to use guided replies. The web app does not call the optional legacy OpenAI endpoint. A hosted deployment should provide separate authentication before exposing model access.
 
-Run npm run dev, or npm run build followed by npm start. GET /api/savings-rates reads only the public National Savings Institute table and caches results for an hour. The request contains no financial information. If the table is unavailable or its format changes, the browser shows the dated snapshot and flags it outside its quarter. The comparison covers four selected schemes. New products require manual review.
+Questions and hypothetical examples leave saved figures alone. Structured entries use the local parser. The financial report and prepayment illustrations use deterministic calculations. AI explanations can contain mistakes. Check the figures in your report and verify financial terms with the provider.
 
-Run node --test to check conversation paths and rate handling.
+The profile and conversation persist in browser storage. Do not enter account numbers or passwords. Reset clears the stored entries. The savings rate endpoint queries public data without including your financial information.

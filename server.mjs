@@ -1,3 +1,4 @@
+import { localChat } from './localChat.mjs';
 import { latestRates } from './rates.mjs';
 import { createServer } from 'node:http';
 import { readFile, readFileSync, stat } from 'node:fs';
@@ -99,6 +100,7 @@ async function serveStatic(req, res, pathname) {
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://localhost');
+  if (url.pathname === '/api/local-chat') return localChat(req,res);
   if (url.pathname === '/api/savings-rates' && req.method === 'GET') {
     sendJson(res, 200, await latestRates());
     return;
@@ -201,5 +203,5 @@ const port = Number(process.env.PORT || 8787);
 const host = process.env.HOST || '127.0.0.1';
 server.listen(port, host, () => {
   console.log(`FinanceGuru server listening on http://${host}:${port}`);
-  if (!process.env.OPENAI_API_KEY) console.log('AI chat is off until OPENAI_API_KEY is configured.');
+  console.log('Local chat runs without an API key.');
 });
