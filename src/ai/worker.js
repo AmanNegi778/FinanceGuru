@@ -21,7 +21,12 @@ self.onmessage = async ({data}) => {
       self.postMessage({ready:true});
       return;
     }
-    const result=await bot(data.messages,{max_new_tokens:84,do_sample:false,repetition_penalty:1.12});
+    const [system,...conversation]=data.messages;
+    const messages=[
+      {...system,content:system.content.replace('two short sentences','one sentence under 20 words')},
+      ...conversation.slice(-3),
+    ];
+    const result=await bot(messages,{max_new_tokens:36,do_sample:false,repetition_penalty:1.12});
     const text=result[0].generated_text.at(-1).content.trim();
     if(!text || /<\||(?:^|\n)(user|assistant|system):/i.test(text)) throw Error();
     self.postMessage({reply:text.match(/^[\s\S]*[.!?।](?=\s|$)/)?.[0] || text});

@@ -20,7 +20,7 @@ function run(data, signal, progress) {
       if(error) reject(Error('AI unavailable'));
       else resolve(value);
     };
-    const timer=setTimeout(releaseAI,data.type==='load'?900000:120000);
+    const timer=setTimeout(releaseAI,data.type==='load'?900000:240000);
     signal.addEventListener('abort',releaseAI,{once:true});
     current={fail:()=>finish(true)};
     worker.onerror=releaseAI;
@@ -36,7 +36,7 @@ function run(data, signal, progress) {
 
 export async function startAI(signal,progress) {
   if (ready) return;
-  worker = new Worker(import.meta.env.BASE_URL+'ai/worker.js',{type:'module'});
+  worker = new Worker(import.meta.env.BASE_URL+'ai/worker.js?v=2',{type:'module'});
   await run({type:'load'},signal,progress);
 }
 
