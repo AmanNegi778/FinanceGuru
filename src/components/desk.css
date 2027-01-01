@@ -154,3 +154,8 @@
 .fg-title label{font-size:12px}
 .fg-topics p{margin-bottom:5px}
 }
+.fg-install{padding:16px 18px;margin-top:16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:#e6ecde;border-radius:6px}
+.fg-install div{flex:1 1 270px}
+.fg-install small{margin-top:4px}
+.rg-desk .fg-install button.rg-primary{padding:10px 14px}
+.rg-desk footer strong{color:var(--ink);font-weight:600}

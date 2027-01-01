@@ -1,3 +1,4 @@
+import {aiReady, startAI, browserReply, releaseAI} from '../ai/client.js';
 import {Budget,Plan,LoanEditor,LowerEmi,Cards,Investing} from './Report';
 import {cardTotals} from '../utils/cards';
 import React, { useEffect, useState } from 'react';
@@ -9,6 +10,7 @@ import { planTurn, promptFor } from '../utils/assistant.js';
 import { CHAT_STAGES } from '../utils/chatFlow';
 import './desk.css';
 
+const hosted = import.meta.env.MODE === "pages";
 const pages = { overview:'Overview', opportunities:'Opportunities', loans:'Loans', cards:'Cards', grow:'Grow money', benefits:'Benefits', protection:'Protection', tools:'Documents & tools', actions:'My actions' };
 const pad = n => String(n).padStart(2,'0');
 const date = months => {
@@ -54,7 +56,22 @@ function About({ p, update }) {
 
 function Conversation({ p, update, state, messages, respond, go, reset, completed }) {
   const [draft,setDraft]=useState('');
-  const [available,setAvailable]=useState(null);
+  const [available,setAvailable]=useState(hosted ? aiReady() : null);
+  const [download,setDownload]=useState('');
+  const loader=React.useRef(null);
+  async function enableBrowserAI(){
+    const controller=new AbortController();
+    loader.current=controller;
+    setNotice('');
+    setDownload('Preparing AI…');
+    try {
+      await startAI(controller.signal,setDownload);
+      setAvailable(true);
+      setEnabled(true);
+    } catch {
+      if(!controller.signal.aborted) setNotice('This device could not load AI. Try a recent desktop browser with enough free memory. Guided chat is still available.');
+    } finally {loader.current=null;setDownload('');}
+  }
   const [enabled,setEnabled]=useState(true);
   const [pending,setPending]=useState('');
   const [notice,setNotice]=useState('');
@@ -66,6 +83,7 @@ function Conversation({ p, update, state, messages, respond, go, reset, complete
   const last=messages.at(-1);
   const prompt=[...messages].reverse().find(m=>m.role==='bot' && !m.aside);
   useEffect(()=>{
+    if(hosted) return ()=>{loader.current?.abort();request.current?.abort();};
     const check=new AbortController();
     fetch('/api/local-chat',{signal:check.signal}).then(r=>r.json())
       .then(data=>setAvailable(data.available===true)).catch(()=>setAvailable(false));
@@ -86,16 +104,22 @@ function Conversation({ p, update, state, messages, respond, go, reset, complete
       request.current=controller;
       setPending(text);
       try{
+        const messagesForAI=promptFor(messages,text,result);
+        let data;
+        if(hosted) data=await browserReply(messagesForAI,controller.signal);
+        else {
         const res=await fetch('/api/local-chat',{method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({messages:promptFor(messages,text,result)}),
+          body:JSON.stringify({messages:messagesForAI}),
           signal:AbortSignal.any([controller.signal,AbortSignal.timeout(90000)])});
         if(!res.ok) throw Error();
-        const data=await res.json();
+        data=await res.json();
+        }
         if(!data.reply?.trim()) throw Error();
         bot.text=data.reply.replace(/^\s*[-*]\s+/gm,'• ').replace(/\s*[—–]\s*|\s+-\s+/g,', ').replace(/([a-z])-(?=[a-z])/gi,'$1 ').replace(/\*\*/g,'');
         bot.ai=true;
       } catch {
         if(controller.signal.aborted) return;
+        if(hosted) setAvailable(aiReady());
         setNotice('The local model could not reply. Showing a guided answer instead.');
       } finally {
         request.current=null;
@@ -106,7 +130,7 @@ function Conversation({ p, update, state, messages, respond, go, reset, complete
     respond(text,result);
     input.current?.focus({preventScroll:true});
   };
-  const stop=()=>{request.current?.abort();setDraft(pending);};
+  const stop=()=>{request.current?.abort();if(hosted)setAvailable(aiReady());setDraft(pending);};
   return <section className="rg-intake">
     <div className="rg-side"><div className="rg-kicker">Personal review</div>
       <div className="rg-index">{CHAT_STAGES.map(({id,label},i)=><div key={id} className={id===state.stage?'here':''}>{pad(i+1)}　{label}</div>)}</div>
@@ -115,11 +139,16 @@ function Conversation({ p, update, state, messages, respond, go, reset, complete
     </div>
     <div className="rg-question fg-chat">
       <div className="fg-title">
-        <img src="/financeguru.svg" width="48" height="48" alt=""/>
-        <div><h3>Ask FinanceGuru</h3><small>{active?'Free AI on this computer':available===null?'Checking local AI…':'Guided chat'}</small></div>
+        <img src={import.meta.env.BASE_URL+"financeguru.svg"} width="48" height="48" alt=""/>
+        <div><h3>Ask FinanceGuru</h3><small>{active?'Free AI on this device':available===null?'Checking local AI…':'Guided chat'}</small></div>
         {available && <label><input type="checkbox" disabled={!!pending} checked={enabled} onChange={e=>setEnabled(e.target.checked)}/> Local AI</label>}
       </div>
-      {available===false && <details><summary>Enable free AI chat</summary><small>On the computer running FinanceGuru, run <code>npm run setup:ai</code> and refresh this page. The model downloads once (about 795 MB). Guided chat works while you wait.</small></details>}
+      {hosted && !available && <div className="fg-install">
+        <div><strong>{download || 'Want open ended AI replies?'}</strong>
+        <small>Guided chat works instantly. Optional AI runs in your browser and downloads about 820 MB from this site and Hugging Face. Use WiFi and a device with enough free memory. Your messages stay on this device.</small></div>
+        {download ? <button onClick={()=>loader.current?.abort()}>Cancel</button> : <button className="rg-primary" onClick={enableBrowserAI}>Enable free AI</button>}
+      </div>}
+      {available===false && !hosted && <details><summary>Enable free AI chat</summary><small>On the computer running FinanceGuru, run <code>npm run setup:ai</code> and refresh this page. The model downloads once (about 795 MB). Guided chat works while you wait.</small></details>}
       <div ref={transcript} className="fg-messages" role="log" aria-label="Conversation">
         {messages.map((m,i)=><div key={m.id+'-'+i} className={m.role==='user'?'fg-you':'fg-guru'}>
           <small>{m.role==='user'?'You':m.ai?'FinanceGuru · local AI':m.calculated?'FinanceGuru · calculated':'FinanceGuru'}</small>
@@ -139,7 +168,7 @@ function Conversation({ p, update, state, messages, respond, go, reset, complete
         {messages.length===1 ? ['Start profile','What is an EMI?','How do I start saving?'].map(c=><button disabled={!!pending} key={c} onClick={()=>send(c,c==='Start profile')}>{c}</button>) :
           last.chips?.map(c=><button disabled={!!pending} key={c} onClick={()=>ready && c==='Compare schemes'?go('grow'):send(c,true)}>{c}</button>)}
       </div>
-      <small><LockKeyhole size={14}/> Saved in this browser. Leave out account numbers and IDs. Check AI answers against your report.</small>
+      <small><LockKeyhole size={14}/> {hosted?'Saved for this tab only.':'Saved in this browser.'} Leave out account numbers and IDs. Check AI answers against your report.</small>
       {ready && <><button className="rg-primary" onClick={()=>go('overview')}>View my report <ArrowRight/></button>
         <details><summary>Optional details for benefits</summary><About p={p} update={update}/></details></>}
       {messages.length>1 && <details><summary>Check recorded figures</summary>
@@ -252,6 +281,7 @@ function Grow({ a, p, go, loan, choose, track }) {
   const [rate,setRate] = useState(5);
   const [rates,setRates] = useState(published);
   useEffect(()=>{
+    if(hosted) return;
     const abort=new AbortController();
     fetch('/api/savings-rates',{signal:abort.signal}).then(r=>r.json()).then(r=>{
       if(r.quarter===quarter() && a.schemes.every(([k])=>Number.isFinite(r[k]))) setRates(r);
@@ -344,7 +374,7 @@ export default function Desk({ view,go,p,update,completed,demo,startDemo,reset,r
   const home=view==='home';
   return <div className="rg-desk">
     <header><div className="rg-wrap rg-mast">
-      <button className="rg-brand" onClick={()=>go('home')}><img src="/financeguru.svg" className="rg-mark" alt=""/>FinanceGuru</button>
+      <button className="rg-brand" onClick={()=>go('home')}><img src={import.meta.env.BASE_URL+"financeguru.svg"} className="rg-mark" alt=""/>FinanceGuru</button>
       {completed && <button className="rg-mobile" aria-label="Toggle menu" onClick={()=>toggle(!menu)}>{menu?<X/>:<Menu/>}</button>}
       <div className="rg-links">{demo && <span>Demo</span>}
         {completed && <button onClick={()=>go(view==='step-profile'?'overview':'step-profile')}>{view==='step-profile'?'My report':'Ask FinanceGuru'} ↗</button>}
@@ -394,6 +424,6 @@ export default function Desk({ view,go,p,update,completed,demo,startDemo,reset,r
       {legacy && <button onClick={()=>go(completed?'overview':'step-profile')}><ArrowLeft size={16}/> Back to {completed?'report':'conversation'}</button>}
     </main>
     {legacy && <div className="rg-legacy">{children}</div>}
-    <footer className="rg-wrap"><span>FinanceGuru　/　India</span><small>Educational estimates only. Verify rates, terms and eligibility with the provider.</small></footer>
+    <footer className="rg-wrap"><span>FinanceGuru　/　India</span><strong>Created by Aman</strong><small>Educational estimates only. Verify rates, terms and eligibility with the provider.</small></footer>
   </div>;
 }

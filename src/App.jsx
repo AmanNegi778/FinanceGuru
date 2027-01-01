@@ -16,6 +16,7 @@ import DocumentAuditor from './components/DocumentAuditor';
 import PrepaymentSimulator from './components/PrepaymentSimulator';
 import UpdatesAndActions from './components/UpdatesAndActions';
 
+const profileStorage = () => import.meta.env.MODE === 'pages' ? window.sessionStorage : window.localStorage;
 const STORAGE_KEY = 'rupeeguard_intake_v1';
 const VALID_VIEWS = new Set(['home','form','overview','opportunities','loans','cards','grow','benefits','protection','tools','actions', ...STEP_LINKS.map((s) => s.id)]);
 
@@ -53,7 +54,7 @@ function createSampleProfile() {
 function loadPersistedState() {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = profileStorage().getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || !parsed.profile) return null;
@@ -95,11 +96,11 @@ export default function App() {
   const [prepayMode, setPrepayMode] = useState('reduce-tenure');
   const [toast, setToast] = useState('');
 
-  // Persist profile + chat intake strictly in localStorage (zero server storage)
+  // Persist profile + chat intake in browser storage (zero server storage)
   useEffect(() => {
     if (demoLoaded) return;
     try {
-      window.localStorage.setItem(
+      profileStorage().setItem(
         STORAGE_KEY,
         JSON.stringify({
           profile,
@@ -188,7 +189,7 @@ export default function App() {
 
   const handleClearAll = () => {
     if (demoLoaded) {
-      if (initialPersisted?.demoLoaded) window.localStorage.removeItem(STORAGE_KEY);
+      if (initialPersisted?.demoLoaded) profileStorage().removeItem(STORAGE_KEY);
       window.location.reload();
       return;
     }
@@ -197,7 +198,7 @@ export default function App() {
     setAnnualLumpSum(0);
     setPrepayMode('reduce-tenure');
     try {
-      window.localStorage.removeItem(STORAGE_KEY);
+      profileStorage().removeItem(STORAGE_KEY);
     } catch {
       // Ignore storage errors
     }

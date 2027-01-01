@@ -6,6 +6,14 @@
 
 FinanceGuru helps Indian households review their monthly cash flow, compare the cost of debt with saving or investing, and check a chosen plan against the next statement.
 
+## Public site
+
+[Open FinanceGuru](https://amannegi778.github.io/FinanceGuru/)
+
+The public build uses GitHub Pages. Guided chat and calculators work immediately, with optional browser AI via a model download of about 820 MB. Conversation data stays in the current tab session. The public build uses the dated savings rates snapshot. Run `npm run build:pages` to build the static site for the FinanceGuru project path.
+
+Created by Aman.
+
 ## Try it locally
 
 Use Node.js 22.18 or newer and npm.
